@@ -9,3 +9,5 @@ build/
 .DS_Store
 *.log
 data/private/
+fixtures/resumes/
+fair-hire-20-synthetic-resumes-*.zip
