@@ -159,7 +159,11 @@ with (BASE/'labels.csv').open('w',newline='') as f:
         w.writerow([ident,group,'holdout' if ident in holdout else 'development',decision,reason,'NO_TEXT' if n>=18 else 'TEXT_OK'])
 
 zip_path=BASE.parent/'fair-hire-20-synthetic-resumes-v3.zip'
+rubric_path=BASE/'rubric_v1.md'
+if not rubric_path.exists():
+    rubric_path=BASE.parent/'docs'/'rubric-v1.md'
 with zipfile.ZipFile(zip_path,'w',zipfile.ZIP_DEFLATED) as z:
-    for p in [BASE/'README.md',BASE/'rubric_v1.md',BASE/'labels.csv',BASE/'resume_cases.json',BASE/'generate_resumes.py',*sorted(OUT.glob('FH*.pdf'))]:
+    z.write(rubric_path,'rubric_v1.md')
+    for p in [BASE/'README.md',BASE/'labels.csv',BASE/'resume_cases.json',BASE/'generate_resumes.py',*sorted(OUT.glob('FH*.pdf'))]:
         z.write(p,p.relative_to(BASE))
 print(zip_path)
