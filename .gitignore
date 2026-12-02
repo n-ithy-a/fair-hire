@@ -1,0 +1,11 @@
+.env
+*.local
+__pycache__/
+.pytest_cache/
+target/
+build/
+.idea/
+.vscode/
+.DS_Store
+*.log
+data/private/
