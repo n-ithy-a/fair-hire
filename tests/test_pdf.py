@@ -44,7 +44,7 @@ class ExtractionFixtures(unittest.TestCase):
         self.assertTrue(any(b["bbox"][0] < 100 and "Left column" in b["text"] for b in blocks))
         self.assertTrue(any(b["bbox"][0] > 200 and "Right column" in b["text"] for b in blocks))
 
-    def test_image_only_requires_parse_review(self):
+    def test_image_only_is_unreadable(self):
         page = self.document.new_page()
         pixels = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 10, 10), False)
         pixels.clear_with(0)
@@ -52,7 +52,7 @@ class ExtractionFixtures(unittest.TestCase):
 
         result = self.extract_document()
 
-        self.assertEqual(result["parse_status"], "NEEDS_PARSE_REVIEW")
+        self.assertEqual(result["parse_status"], "UNREADABLE")
         self.assertEqual(result["pages"][0]["status"], "IMAGE_ONLY")
         self.assertTrue(result["pages"][0]["has_images"])
 
@@ -61,9 +61,22 @@ class ExtractionFixtures(unittest.TestCase):
 
         result = self.extract_document()
 
-        self.assertEqual(result["parse_status"], "NEEDS_PARSE_REVIEW")
+        self.assertEqual(result["parse_status"], "UNREADABLE")
         self.assertEqual(result["pages"][0]["status"], "EMPTY")
         self.assertFalse(result["pages"][0]["has_images"])
+
+    def test_blank_page_makes_mixed_document_unreadable(self):
+        page = self.document.new_page()
+        page.insert_text((50, 50), "Readable page")
+        self.document.new_page()
+
+        result = self.extract_document()
+
+        self.assertEqual(result["parse_status"], "UNREADABLE")
+        readable, blank = result["pages"]
+        self.assertEqual(readable["status"], "TEXT_OK")
+        self.assertIn("Readable page", readable["text"])
+        self.assertEqual(blank["status"], "EMPTY")
 
     def test_corrupt_file_is_unreadable(self):
         data = b"not a pdf"

@@ -1,6 +1,6 @@
 """Extract page text without making a hiring decision.
 
-A blank or image-only PDF is routed for parsing review. The caller must not
+A PDF with a blank or image-only page is unreadable. The caller must not
 interpret missing extracted text as a missing applicant qualification.
 """
 from __future__ import annotations
@@ -57,5 +57,5 @@ def extract_pdf(path: str | Path) -> dict[str, Any]:
 
     statuses = {page["status"] for page in result["pages"]}
     if statuses != {"TEXT_OK"}:
-        result["parse_status"] = "NEEDS_PARSE_REVIEW"
+        result["parse_status"] = "UNREADABLE"
     return result
