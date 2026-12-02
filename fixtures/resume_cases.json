@@ -1,0 +1,162 @@
+[
+  [
+    "FH01",
+    "Asha Raman",
+    "Backend Engineering Intern, MapleWorks",
+    "Implemented Spring Boot order APIs and PostgreSQL migrations. Owned pagination and integration tests on 8,000 test records.",
+    "Built a Redis token bucket for per-user requests; load tests reduced 429 bursts from 140 to 12 per minute.",
+    "Java, SQL, data structures, REST, Redis"
+  ],
+  [
+    "FH02",
+    "Dev Mehta",
+    "Software Intern, Harbor Labs",
+    "Implemented FastAPI endpoints with SQL indexes; measured p95 latency from 480 ms to 170 ms on 30,000 rows.",
+    "Owned a queue retry worker with idempotency keys; replayed 1,000 jobs with one write per job.",
+    "Python, SQL, algorithms, queues"
+  ],
+  [
+    "FH03",
+    "Mira Sen",
+    "ML Engineering Intern, Pine Systems",
+    "Wrote Python ingestion jobs, validation checks, and unit tests for 12,000 support tickets.",
+    "Built evidence retrieval and a human review queue; on 100 labeled examples, unsupported answers fell from 19 to 7.",
+    "Python, data structures, SQL, model evaluation"
+  ],
+  [
+    "FH04",
+    "Kabir Rao",
+    "Backend Intern, Orbit Commerce",
+    "Owned an inventory endpoint and transaction rollback tests for concurrent checkout.",
+    "Implemented an event consumer with deduplication keys; verified 5,000 replayed events produced one ledger entry each.",
+    "Java, concurrency, SQL, algorithms"
+  ],
+  [
+    "FH05",
+    "Ira Thomas",
+    "Security Engineering Intern, Cedar Cloud",
+    "Implemented OAuth token validation and audit logging on a Node.js API; covered 24 invalid-token cases.",
+    "Owned permission middleware and threat-model notes for an internal admin service; tested three restricted routes.",
+    "JavaScript, SQL, authentication, data structures"
+  ],
+  [
+    "FH06",
+    "Naveen Bose",
+    "Campus Marketing Intern, Prism Events",
+    "Prepared campaign material and coordinated partner outreach during a summer placement.",
+    "Technology watch: read case studies on Redis-based caching and Kafka event processing for a student seminar.",
+    "Python, Redis, Kafka, presentations"
+  ],
+  [
+    "FH07",
+    "Leena Shah",
+    "Software Intern, BrightCart",
+    "Refreshed storefront pages and collaborated with the design team on responsive layouts.",
+    "Spring Boot store API: followed a guided workshop to build catalog endpoints and connect a PostgreSQL instance.",
+    "Spring Boot, PostgreSQL, REST, HTML, CSS"
+  ],
+  [
+    "FH08",
+    "Rohan Pillai",
+    "Software Intern, River Apps",
+    "Worked on customer-facing screens and visual QA for a mobile release.",
+    "Kafka payment service: drafted an architecture proposal covering producers, consumers, and failure handling.",
+    "Java, Kafka, distributed systems, mobile UI"
+  ],
+  [
+    "FH09",
+    "Sana Qureshi",
+    "Operations Intern, Civic Desk",
+    "Maintained weekly records and prepared reports for the support team.",
+    "AI screening concept: presented an application flow and candidate feedback screens at a college showcase.",
+    "AI, Python, SQL, spreadsheets"
+  ],
+  [
+    "FH10",
+    "Arjun Dutta",
+    "Backend Intern, Elm Tech",
+    "Investigated a slow reporting query and submitted a SQL index change for review.",
+    "Redis cache rollout: joined design discussions and helped prepare the team demonstration.",
+    "Java, SQL, Redis, caching"
+  ],
+  [
+    "FH11",
+    "Pooja Nair",
+    "Software Intern, Finch Data",
+    "Worked on a campaign landing page and checked its layout on desktop and mobile.",
+    "Distributed Systems study: compared replication and partitioning strategies in a semester report.",
+    "HTML, Python, distributed systems, technical writing"
+  ],
+  [
+    "FH12",
+    "Anika Roy",
+    "Software Intern, Delta Stack",
+    "Worked with the backend team on performance improvements during the summer release.",
+    "Scalable AI service using Kafka and Redis; contributed to integration and feature discussions.",
+    "Java, SQL, Kafka"
+  ],
+  [
+    "FH13",
+    "Vikram Iyer",
+    "Engineering Intern, Nova Engineering",
+    "Contributed to an API initiative with database and deployment support from the team.",
+    "Recommendation system: collaborated on model experiments and a product demo.",
+    "Python, SQL, data structures"
+  ],
+  [
+    "FH14",
+    "Tara Singh",
+    "Engineering Intern, Field Labs",
+    "Supported service optimization for a growing user base.",
+    "Authentication project for internal users; project details are restricted by the team.",
+    "Java, security, algorithms"
+  ],
+  [
+    "FH15",
+    "Farhan Ali",
+    "Software Intern, Beacon",
+    "Assisted with an API migration and supported regression testing.",
+    "Distributed worker for task processing; collaborated with peers on its design and rollout.",
+    "Python, REST, queues"
+  ],
+  [
+    "FH16",
+    "Nila Kapoor",
+    "AI Intern, Lunar Systems",
+    "Helped the product team train models for customer issue routing.",
+    "Customer support classifier: took part in experiments and a presentation of results.",
+    "Python, ML, SQL"
+  ],
+  [
+    "FH17",
+    "Om Prakash",
+    "Software Intern, Rosewood",
+    "Assisted engineers during a service reliability initiative.",
+    "Event processing platform used by several internal services; helped the team prepare its demonstration.",
+    "Java, PostgreSQL, algorithms"
+  ],
+  [
+    "FH18",
+    "Yara Menon",
+    "Software Intern, Cloud Bay",
+    "Built a Spring Boot API with transactional writes and integration tests.",
+    "Owned a retry worker with a job key; replayed 300 jobs without duplicate records.",
+    "Java, PostgreSQL, queues"
+  ],
+  [
+    "FH19",
+    "Zoya Khan",
+    "Software Intern, Juniper",
+    "Developed a Node.js API and measured response time under test traffic.",
+    "Owned authentication middleware and tested expired and invalid tokens.",
+    "JavaScript, SQL, security"
+  ],
+  [
+    "FH20",
+    "Eshan Das",
+    "",
+    "",
+    "",
+    ""
+  ]
+]
