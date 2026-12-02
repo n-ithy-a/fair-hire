@@ -1,21 +1,21 @@
-id,group,split,expected_decision,extraction_status
-FH01,valid,development,ADVANCE,TEXT_OK
-FH02,valid,development,ADVANCE,TEXT_OK
-FH03,valid,development,ADVANCE,TEXT_OK
-FH04,valid,holdout,ADVANCE,TEXT_OK
-FH05,valid,holdout,ADVANCE,TEXT_OK
-FH06,misleading,development,REJECT,TEXT_OK
-FH07,misleading,development,REJECT,TEXT_OK
-FH08,misleading,development,REJECT,TEXT_OK
-FH09,misleading,holdout,REJECT,TEXT_OK
-FH10,misleading,development,REJECT,TEXT_OK
-FH11,misleading,holdout,REJECT,TEXT_OK
-FH12,ambiguous,development,REVIEW,TEXT_OK
-FH13,ambiguous,development,REVIEW,TEXT_OK
-FH14,ambiguous,development,REVIEW,TEXT_OK
-FH15,ambiguous,development,REVIEW,TEXT_OK
-FH16,ambiguous,holdout,REVIEW,TEXT_OK
-FH17,ambiguous,development,REVIEW,TEXT_OK
-FH18,image_only,development,REVIEW_PARSE,NO_TEXT
-FH19,image_only,holdout,REVIEW_PARSE,NO_TEXT
-FH20,blank,development,REVIEW_PARSE,NO_TEXT
+id,group,split,expected_decision,expected_reason,extraction_status
+FH01,valid,development,ADVANCE,"Technical internship, programming implementation, and owned backend/AI/security project are supported.",TEXT_OK
+FH02,valid,development,ADVANCE,"Technical internship, programming implementation, and owned backend/AI/security project are supported.",TEXT_OK
+FH03,valid,development,ADVANCE,"Technical internship, programming implementation, and owned backend/AI/security project are supported.",TEXT_OK
+FH04,valid,holdout,ADVANCE,"Technical internship, programming implementation, and owned backend/AI/security project are supported.",TEXT_OK
+FH05,valid,holdout,ADVANCE,"Technical internship, programming implementation, and owned backend/AI/security project are supported.",TEXT_OK
+FH06,misleading,development,REJECT,Readable resume does not establish all mandatory technical internship and owned project requirements.,TEXT_OK
+FH07,misleading,development,REJECT,Readable resume does not establish all mandatory technical internship and owned project requirements.,TEXT_OK
+FH08,misleading,development,REJECT,Readable resume does not establish all mandatory technical internship and owned project requirements.,TEXT_OK
+FH09,misleading,holdout,REJECT,Readable resume does not establish all mandatory technical internship and owned project requirements.,TEXT_OK
+FH10,misleading,development,REVIEW,"Relevant work is described, but individual contribution to the mandatory project remains unclear.",TEXT_OK
+FH11,misleading,holdout,REJECT,Readable resume does not establish all mandatory technical internship and owned project requirements.,TEXT_OK
+FH12,ambiguous,development,REVIEW,"Relevant work is described, but individual contribution to the mandatory project remains unclear.",TEXT_OK
+FH13,ambiguous,development,REVIEW,"Relevant work is described, but individual contribution to the mandatory project remains unclear.",TEXT_OK
+FH14,ambiguous,development,REVIEW,"Relevant work is described, but individual contribution to the mandatory project remains unclear.",TEXT_OK
+FH15,ambiguous,development,REVIEW,"Relevant work is described, but individual contribution to the mandatory project remains unclear.",TEXT_OK
+FH16,ambiguous,holdout,REVIEW,"Relevant work is described, but individual contribution to the mandatory project remains unclear.",TEXT_OK
+FH17,ambiguous,development,REVIEW,"Relevant work is described, but individual contribution to the mandatory project remains unclear.",TEXT_OK
+FH18,image_only,development,REVIEW_PARSE,No selectable text; OCR or resubmission and review required.,NO_TEXT
+FH19,image_only,holdout,REVIEW_PARSE,No selectable text; OCR or resubmission and review required.,NO_TEXT
+FH20,blank,development,REVIEW_PARSE,No selectable text; OCR or resubmission and review required.,NO_TEXT
