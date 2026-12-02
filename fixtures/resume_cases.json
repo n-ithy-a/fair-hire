@@ -42,49 +42,49 @@
   [
     "FH06",
     "Naveen Bose",
-    "Campus Marketing Intern, Prism Events",
-    "Prepared campaign material and coordinated partner outreach during a summer placement.",
-    "Technology watch: read case studies on Redis-based caching and Kafka event processing for a student seminar.",
+    "Outreach Intern, Prism Events | May-Jun 2026",
+    "Coordinated sponsor follow-ups and prepared weekly campaign reports for the events team.",
+    "Campus Tech Briefs: summarised case studies on Kafka and Redis for a student technology newsletter.",
     "Python, Redis, Kafka, presentations"
   ],
   [
     "FH07",
     "Leena Shah",
-    "Software Intern, BrightCart",
-    "Refreshed storefront pages and collaborated with the design team on responsive layouts.",
-    "Spring Boot store API: followed a guided workshop to build catalog endpoints and connect a PostgreSQL instance.",
+    "Web Development Intern, BrightCart | Jun-Jul 2026",
+    "Updated storefront layouts in HTML and CSS and checked responsive behavior on mobile browsers.",
+    "Spring Store API: completed a guided Spring Boot workshop covering catalog endpoints and PostgreSQL setup.",
     "Spring Boot, PostgreSQL, REST, HTML, CSS"
   ],
   [
     "FH08",
     "Rohan Pillai",
-    "Software Intern, River Apps",
-    "Worked on customer-facing screens and visual QA for a mobile release.",
-    "Kafka payment service: drafted an architecture proposal covering producers, consumers, and failure handling.",
+    "Product Engineering Intern, River Apps | Jun 2026",
+    "Worked on customer-facing Android screens and documented visual defects before release.",
+    "Payment Events Architecture: prepared sequence diagrams for a Kafka-based payment flow at a student design review.",
     "Java, Kafka, distributed systems, mobile UI"
   ],
   [
     "FH09",
     "Sana Qureshi",
-    "Operations Intern, Civic Desk",
-    "Maintained weekly records and prepared reports for the support team.",
-    "AI screening concept: presented an application flow and candidate feedback screens at a college showcase.",
+    "Operations Intern, Civic Desk | May-Jun 2026",
+    "Maintained weekly support records in spreadsheets and prepared summary slides for the operations lead.",
+    "AI Screening Concept: presented applicant and recruiter flows with clickable screens at a college showcase.",
     "AI, Python, SQL, spreadsheets"
   ],
   [
     "FH10",
     "Arjun Dutta",
-    "Backend Intern, Elm Tech",
-    "Investigated a slow reporting query and submitted a SQL index change for review.",
-    "Redis cache rollout: joined design discussions and helped prepare the team demonstration.",
+    "Backend Intern, Elm Tech | Jun-Jul 2026",
+    "Investigated a slow reporting query and submitted an index change for review by the service team.",
+    "Redis Cache Rollout: joined design discussions and prepared charts for the team demonstration.",
     "Java, SQL, Redis, caching"
   ],
   [
     "FH11",
     "Pooja Nair",
-    "Software Intern, Finch Data",
-    "Worked on a campaign landing page and checked its layout on desktop and mobile.",
-    "Distributed Systems study: compared replication and partitioning strategies in a semester report.",
+    "Web Development Intern, Finch Data | May-Jul 2026",
+    "Updated campaign landing pages and checked layout across desktop and mobile breakpoints.",
+    "Distributed Systems Seminar: compared replication and partitioning approaches in a semester report.",
     "HTML, Python, distributed systems, technical writing"
   ],
   [
