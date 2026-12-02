@@ -9,7 +9,7 @@ A learning project for evidence-based résumé screening. Recruiters define mand
 3. Save and read one synthetic application through a Spring Boot API backed by PostgreSQL.
 4. Run the API and database in local Docker Compose; record the environment and smoke test.
 
-See [rubric](docs/rubric-v1.md), [milestones](docs/h0-h2.5.md), and [labels](fixtures/labels.csv).
+See [rubric](docs/rubric-v1.md), [milestones](docs/h0-h2.5.md), [build order](docs/build-order.md), [PDF extraction](docs/extraction.md), and [labels](fixtures/labels.csv).
 
 ## Planned architecture
 
@@ -25,3 +25,14 @@ Keep source text, evidence, rubric version, and decision separately. A keyword o
 Build the smallest part from documentation first. Record expected outputs, deliberately break it, fix it, then compare against the development labels. Open the six holdout labels only after the rules are fixed.
 
 The synthetic PDF fixture bundle was generated separately. Do not commit real applicant data, private résumés, or credentials.
+
+## Run the extraction slice
+
+```bash
+python -m pip install -r requirements.txt
+python fixtures/generate_resumes.py
+python -m unittest discover -s tests -v
+python -m fair_hire_extract fixtures/resumes/FH13.pdf
+```
+
+The extractor records page text, sorted text, positioned blocks and parse status. It does not make a hiring decision. See the extraction guide before assessing evidence.
