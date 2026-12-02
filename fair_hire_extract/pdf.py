@@ -14,7 +14,15 @@ import fitz
 
 def extract_pdf(path: str | Path) -> dict[str, Any]:
     source = Path(path)
-    data = source.read_bytes()
+    try:
+        data = source.read_bytes()
+    except OSError as exc:
+        return {
+            "source_sha256": None,
+            "parse_status": "UNREADABLE",
+            "pages": [],
+            "error_type": type(exc).__name__,
+        }
     result: dict[str, Any] = {
         "source_sha256": sha256(data).hexdigest(),
         "parse_status": "TEXT_OK",
