@@ -44,3 +44,6 @@ PostgreSQL. The internal Python service extracts text and retrieves
 requirement-level excerpts for recruiter review. See the [local workflow
 guide](docs/backend.md) for Compose startup, demo accounts, the student and
 recruiter API, and end-to-end verification.
+
+For deployment with TLS, PostgreSQL, Nomic and Qwen, see the [production
+guide](docs/production.md).

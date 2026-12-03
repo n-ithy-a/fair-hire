@@ -1,0 +1,153 @@
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fairhire}
+      POSTGRES_USER: ${POSTGRES_USER:-fairhire}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
+    volumes:
+      - fairhire_db:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  nomic-init:
+    image: fairhire/analyzer:production
+    build: &analyzer-build
+      context: .
+      dockerfile: analyzer/Dockerfile
+      args:
+        FAIR_HIRE_RETRIEVAL: nomic
+    environment:
+      FAIR_HIRE_MODEL_CACHE: /models
+    volumes:
+      - fairhire_models:/models
+    command: ["python", "-c", "from fair_hire_extract.models import configured_models, local_scores; model = next(m for m in configured_models() if m.key == 'nomic'); local_scores(model, 'health check', ['embedding health check'])"]
+    networks: [downloads]
+
+  analyzer:
+    image: fairhire/analyzer:production
+    build: *analyzer-build
+    restart: unless-stopped
+    depends_on:
+      nomic-init:
+        condition: service_completed_successfully
+      ollama:
+        condition: service_started
+    environment:
+      FAIR_HIRE_RETRIEVAL: nomic
+      FAIR_HIRE_MODEL_CACHE: /models
+      HF_HUB_OFFLINE: "1"
+      FAIR_HIRE_QWEN_URL: http://ollama:11434
+      FAIR_HIRE_QWEN_MODEL: ${FAIR_HIRE_QWEN_MODEL:-qwen3:4b}
+    volumes:
+      - fairhire_models:/models
+    networks: [inference]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  ollama-init:
+    image: ${FAIR_HIRE_OLLAMA_IMAGE:-ollama/ollama:0.40.19}
+    environment:
+      FAIR_HIRE_QWEN_PULL_MODEL: ${FAIR_HIRE_QWEN_PULL_MODEL:-qwen3:4b}
+      OLLAMA_HOST: 127.0.0.1:11434
+    volumes:
+      - fairhire_ollama:/root/.ollama
+      - ./docker/pull-qwen.sh:/pull-qwen.sh:ro
+    entrypoint: ["/bin/sh", "/pull-qwen.sh"]
+    networks: [downloads]
+
+  ollama:
+    image: ${FAIR_HIRE_OLLAMA_IMAGE:-ollama/ollama:0.40.19}
+    restart: unless-stopped
+    depends_on:
+      ollama-init:
+        condition: service_completed_successfully
+    volumes:
+      - fairhire_ollama:/root/.ollama
+      - fairhire_artifacts:/artifacts:ro
+    networks: [inference]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    image: fairhire/api:production
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      analyzer:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-fairhire}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-fairhire}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
+      FAIR_HIRE_COOKIE_SECURE: "true"
+      FAIR_HIRE_ANALYZER_URL: http://analyzer:8090
+    networks: [database, inference, web]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  frontend:
+    image: fairhire/frontend:production
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      FAIR_HIRE_API_UPSTREAM: http://api:8080
+    networks: [web]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  proxy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on:
+      frontend:
+        condition: service_healthy
+    environment:
+      FAIR_HIRE_DOMAIN: ${FAIR_HIRE_DOMAIN:?Set FAIR_HIRE_DOMAIN in .env.production}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - fairhire_tls:/data
+    networks: [web, public]
+
+networks:
+  database:
+    internal: true
+  inference:
+    internal: true
+  web:
+    internal: true
+  downloads:
+  public:
+
+volumes:
+  fairhire_db:
+  fairhire_models:
+  fairhire_ollama:
+  fairhire_artifacts:
+  fairhire_tls:

@@ -17,10 +17,9 @@ PostgreSQL password when reusing an existing volume. For a backend-only run:
 docker compose up --build -d
 ```
 
-The API binds to `http://127.0.0.1:8080` by default. To run the frontend, use the
-frontend checkout's `frontend/` directory as `FRONTEND_CONTEXT`, then enable
-the web profile. The default context assumes a sibling clone named
-`fair-hire-frontend` on `review/frontend`.
+The API binds to `http://127.0.0.1:8080` by default. Enable the web profile
+to build the bundled frontend. To use a separate checkout, set
+`FRONTEND_CONTEXT` to that checkout's `frontend/` directory.
 
 ```bash
 docker compose --profile web up --build -d

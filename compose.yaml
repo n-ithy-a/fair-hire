@@ -54,7 +54,7 @@ services:
 
   frontend:
     profiles: ["web"]
-    build: ${FRONTEND_CONTEXT:-../fair-hire-frontend/frontend}
+    build: ${FRONTEND_CONTEXT:-./frontend}
     depends_on:
       api:
         condition: service_healthy

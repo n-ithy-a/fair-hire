@@ -1,0 +1,127 @@
+name: Production build checks
+on:
+  push:
+    branches:
+      - review/backend
+  pull_request:
+    branches:
+      - review/backend
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pytest
+      - run: python fixtures/generate_resumes.py
+      - run: python -m pytest
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - run: mvn -B -ntp -f backend/pom.xml test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: fairhire
+          POSTGRES_USER: fairhire
+          POSTGRES_PASSWORD: ci-migrations
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fairhire -d fairhire"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      FLYWAY_URL: jdbc:postgresql://127.0.0.1:5432/fairhire
+      FLYWAY_USER: fairhire
+      FLYWAY_PASSWORD: ci-migrations
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply and validate Flyway migrations
+        run: |
+          flyway=(
+            docker run --rm --network host
+            -e FLYWAY_URL -e FLYWAY_USER -e FLYWAY_PASSWORD
+            -v "$PWD/backend/src/main/resources/db/migration:/flyway/sql:ro"
+            flyway/flyway:11.7.2
+          )
+          "${flyway[@]}" migrate
+          "${flyway[@]}" validate
+
+  images:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api
+            image: fairhire/api:production
+          - service: analyzer
+            image: fairhire/analyzer:production
+          - service: frontend
+            image: fairhire/frontend:production
+          - service: db
+            image: postgres:16
+          - service: proxy
+            image: caddy:2.10-alpine
+          - service: ollama
+            image: ollama/ollama:0.40.19
+    env:
+      FAIR_HIRE_DOMAIN: fairhire.example
+      POSTGRES_PASSWORD: ci-compose-validation
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate Compose and operational scripts
+        run: |
+          docker compose -f compose.prod.yaml config -q
+          docker compose -f compose.prod.yaml -f compose.prod.gpu.yaml config -q
+          bash -n scripts/backup_postgres.sh
+          bash -n scripts/restore_postgres.sh
+          sh -n docker/pull-qwen.sh
+      - name: Build application image
+        if: startsWith(matrix.image, 'fairhire/')
+        run: docker compose -f compose.prod.yaml build "$SERVICE"
+        env:
+          SERVICE: ${{ matrix.service }}
+      - name: Pull upstream image
+        if: ${{ !startsWith(matrix.image, 'fairhire/') }}
+        run: docker pull "$IMAGE"
+        env:
+          IMAGE: ${{ matrix.image }}
+      - name: Scan image for fixable critical vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ matrix.image }}
+          format: table
+          ignore-unfixed: true
+          severity: CRITICAL
+          exit-code: '1'
