@@ -6,9 +6,15 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -61,6 +67,26 @@ class ApplicationController {
         @PathVariable UUID id
     ) {
         return applications.studentApplication(identity, id);
+    }
+
+    @GetMapping(value = "/api/applications/{id}/resume", produces = MediaType.APPLICATION_PDF_VALUE)
+    ResponseEntity<byte[]> studentResume(
+        @RequestHeader(name = IDENTITY_HEADER, required = false) String identity,
+        @PathVariable UUID id
+    ) {
+        var resume = applications.studentResume(identity, id);
+        var disposition = ContentDisposition.attachment()
+            .filename(resume.originalFilename(), StandardCharsets.UTF_8)
+            .build();
+        String digest = Base64.getEncoder().encodeToString(HexFormat.of().parseHex(resume.sha256()));
+        return ResponseEntity.ok()
+            .contentType(MediaType.parseMediaType(resume.contentType()))
+            .contentLength(resume.sizeBytes())
+            .cacheControl(CacheControl.noStore())
+            .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+            .header("Content-Digest", "sha-256=:" + digest + ":")
+            .header("X-Content-Type-Options", "nosniff")
+            .body(resume.pdf());
     }
 
     @GetMapping("/api/recruiter/jobs/{jobId}/applications")

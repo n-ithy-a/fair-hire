@@ -35,6 +35,9 @@ class ApplicationService {
                    UUID rubricVersionId, int rubricVersion, String processingStatus,
                    String proposedOutcome, String finalOutcome, OffsetDateTime submittedAt) {}
 
+    record ResumeDownload(String originalFilename, String contentType, int sizeBytes,
+                          String sha256, byte[] pdf) {}
+
     private record JobRubric(UUID rubricVersionId) {}
 
     private final JdbcClient db;
@@ -78,8 +81,12 @@ class ApplicationService {
             .param("name", name.strip())
             .param("email", email)
             .update();
-        db.sql("INSERT INTO resume_files (application_id, content_type, pdf) VALUES (:id, 'application/pdf', :pdf)")
+        db.sql("""
+            INSERT INTO resume_files (application_id, original_filename, content_type, pdf)
+            VALUES (:id, :filename, 'application/pdf', :pdf)
+            """)
             .param("id", id)
+            .param("filename", safeFilename(resume.getOriginalFilename()))
             .param("pdf", pdf)
             .update();
         return new Submission(id, PENDING);
@@ -96,6 +103,22 @@ class ApplicationService {
             .query(Summary.class)
             .optional()
             .orElseThrow(() -> notFound("Application"));
+    }
+
+    public ResumeDownload studentResume(String identity, UUID id) {
+        var student = identities.require(identity, DevelopmentIdentity.Role.STUDENT);
+        return db.sql("""
+            SELECT f.original_filename, f.content_type, f.size_bytes, f.sha256, f.pdf
+              FROM resume_files f
+              JOIN applications a ON a.id = f.application_id
+             WHERE a.id = :id AND a.student_id = :student AND a.organization_id = :org
+            """)
+            .param("id", id)
+            .param("student", student.id())
+            .param("org", student.organizationId())
+            .query(ResumeDownload.class)
+            .optional()
+            .orElseThrow(() -> notFound("Résumé"));
     }
 
     @Transactional(readOnly = true)
@@ -122,6 +145,21 @@ class ApplicationService {
             throw notFound("Job");
         }
         return query.query(Summary.class).list();
+    }
+
+    private static String safeFilename(String original) {
+        if (original == null) {
+            return "resume.pdf";
+        }
+        String path = original.replace('\\', '/');
+        String name = path.substring(path.lastIndexOf('/') + 1).replaceAll("[\\p{Cc}\\p{Cf}]", "").strip();
+        if (name.isEmpty() || name.equals(".") || name.equals("..")) {
+            return "resume.pdf";
+        }
+        if (name.codePointCount(0, name.length()) > 255) {
+            return name.substring(0, name.offsetByCodePoints(0, 255));
+        }
+        return name;
     }
 
     private static byte[] validatedPdf(MultipartFile resume) {

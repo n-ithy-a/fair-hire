@@ -40,5 +40,6 @@ The extractor records page text, sorted text, positioned blocks and parse status
 ## Run the backend slice
 
 The Java 17 Spring Boot API stores synthetic applications and PDFs in
-PostgreSQL. Applications start at `PENDING_ANALYSIS`. See the [local backend
+PostgreSQL. Applications start at `PENDING_ANALYSIS`, and students can
+download their original uploaded PDF. See the [local backend
 guide](docs/backend.md) for Compose setup, API examples, and persistence checks.

@@ -6,27 +6,35 @@ Run all commands from the repository root.
 
 ## Start and smoke-test
 
-Set a generated local password for the database. Bash or Git Bash:
+For a new Compose project, copy `.env.example` to the ignored `.env` file
+(`cp .env.example .env` in Bash or `Copy-Item .env.example .env` in PowerShell).
+Generate a local password with this command, then put the result in
+`POSTGRES_PASSWORD` in `.env`:
 
 ```bash
-export POSTGRES_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(24))')"
+python -c "import secrets; print(secrets.token_hex(24))"
+```
+
+Keep the existing password when reusing a PostgreSQL volume. PostgreSQL
+initializes the database password only on first creation of the volume.
+Compose reads the connection settings from `.env` or the shell environment.
+
+```bash
 docker compose up --build -d
+python -m pip install -r requirements.txt
+python fixtures/generate_resumes.py
 python scripts/smoke_backend.py
 ```
 
-In PowerShell use `$env:POSTGRES_PASSWORD = python -c "import secrets; print(secrets.token_hex(24))"`
-in place of the export. To reuse the database volume across terminal sessions,
-save the same local password as `POSTGRES_PASSWORD=...` in the ignored `.env`
-file. PostgreSQL reads initialization credentials only when the volume is first
-created. Use the same password for subsequent starts or rotate the existing
-database role explicitly.
+The API listens at `http://127.0.0.1:8080`. If `FAIR_HIRE_API_PORT` is
+changed in `.env`, pass the corresponding address to the smoke script with
+`--url`. `GET /health` checks the API's PostgreSQL connection.
 
-The API listens at `http://127.0.0.1:8080`. Set `FAIR_HIRE_API_PORT` before
-starting Compose and running the smoke test to choose another local port.
-`GET /health` checks that the running API connects to PostgreSQL. The smoke test
-generates a synthetic one-page PDF, checks upload failures and API access,
-submits the PDF, reads and lists the application, restarts the API container,
-and checks that the same application still reads back.
+The smoke test uses the generated synthetic `fixtures/resumes/FH01.pdf`.
+It checks invalid uploads and access, submits the fixture, then compares its
+bytes and SHA-256 against the download and the server's digest. It repeats
+the metadata and PDF checks after restarting only the API, then after
+recreating the PostgreSQL container with the named volume retained.
 
 ## Select a local identity
 
@@ -49,7 +57,13 @@ The seeded job ID is `30000000-0000-0000-0000-000000000001`.
   `processingStatus` set to `PENDING_ANALYSIS`.
 - `GET /api/applications/{id}` returns metadata for the account that submitted
   it. The response includes the captured rubric version, processing status,
-  nullable proposed and final outcomes, and submission timestamp.
+  nullable proposed and final outcomes, and submission timestamp. It omits
+  PDF bytes.
+- `GET /api/applications/{id}/resume` authorizes the same student owner and
+  returns the original PDF as an attachment. The response includes
+  `Content-Type: application/pdf`, `Content-Length`, and a
+  `Content-Digest` header with the base64-encoded SHA-256. Browsers receive
+  `Cache-Control: no-store` for the download.
 - `GET /api/recruiter/jobs/{jobId}/applications` lists summaries, newest first,
   for a job owned by the recruiter and in the recruiter's organization.
   Optional `?outcome=ADVANCE` filters by `finalOutcome`. The supported filter
@@ -70,7 +84,10 @@ curl -i -H 'X-Dev-User: student' \
   -F 'name=Synthetic Applicant' -F 'email=synthetic-applicant@example.test' \
   -F 'resume=@fixtures/resumes/FH01.pdf;type=application/pdf' \
   "$BASE/api/jobs/$JOB/applications"
-curl -H 'X-Dev-User: student' "$BASE/api/applications/<id-from-POST>"
+read -r -p "Application ID from POST: " APP_ID
+curl -H 'X-Dev-User: student' "$BASE/api/applications/$APP_ID"
+curl -H 'X-Dev-User: student' -o downloaded-FH01.pdf "$BASE/api/applications/$APP_ID/resume"
+sha256sum fixtures/resumes/FH01.pdf downloaded-FH01.pdf
 curl -H 'X-Dev-User: recruiter' "$BASE/api/recruiter/jobs/$JOB/applications?outcome=ADVANCE"
 ```
 
@@ -79,7 +96,11 @@ curl -H 'X-Dev-User: recruiter' "$BASE/api/recruiter/jobs/$JOB/applications?outc
 Flyway creates organizations, users, jobs, rubric versions, applications,
 and `resume_files`. A submission transaction picks the job's latest rubric
 version, pins that version by foreign key, and writes the PDF as `bytea` in
-a separate one-to-one child row. Both API summaries omit the file bytes.
+a separate one-to-one child row. PostgreSQL stores the safe original
+basename and content type, and generates the byte size and SHA-256 from the
+stored bytes. V2 adds this metadata to existing rows. Their unknown original
+filenames are recorded as `resume.pdf`. Only the authorized download returns PDF
+bytes.
 Introduce future rubric changes as new version rows so existing applications
 continue to resolve their original version.
 
@@ -89,12 +110,15 @@ Use the PostgreSQL service to inspect schema and metadata:
 docker compose ps
 docker compose logs --tail=100 api db
 docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
-docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT a.id, a.rubric_version_id, a.processing_status, octet_length(f.pdf) AS pdf_bytes FROM applications a JOIN resume_files f ON f.application_id = a.id;"'
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT a.id, a.rubric_version_id, a.processing_status, f.original_filename, f.content_type, f.size_bytes, f.sha256 FROM applications a JOIN resume_files f ON f.application_id = a.id;"'
 ```
 
-To test recreation of the **database container** separately, take the
-application ID printed by the smoke script, stop the API, and recreate
-the database service with its existing named volume:
+The database files live in the named `fairhire_db` volume. Restarting the
+API leaves its database container running. Recreating PostgreSQL replaces its
+container and reattaches the existing volume.
+
+To repeat the **database recreation check** separately, take the application ID
+printed by the smoke script and use the same fixture bytes that were uploaded:
 
 ```bash
 docker compose stop api
@@ -108,8 +132,7 @@ unset FAIR_HIRE_EXISTING_APPLICATION_ID
 
 In PowerShell, set `$env:FAIR_HIRE_EXISTING_APPLICATION_ID` to the ID and clear
 it afterward with `Remove-Item Env:FAIR_HIRE_EXISTING_APPLICATION_ID`.
-The script waits for the API and checks the original record without creating
-a new upload.
+The script waits for the API and verifies the original metadata and PDF hash.
 
 Stop the stack while retaining the named database volume:
 
