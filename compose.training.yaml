@@ -1,0 +1,56 @@
+x-model-jobs: &model-jobs
+  profiles: [training]
+  depends_on:
+    artifact-init:
+      condition: service_completed_successfully
+  environment: &model-env
+    FAIR_HIRE_TRAINING_DATABASE_URL: ${FAIR_HIRE_TRAINING_DATABASE_URL:-}
+    FAIR_HIRE_QWEN_URL: http://ollama:11434
+  volumes:
+    - fairhire_artifacts:/artifacts
+  command: ["python", "-m", "training.dpo.registry", "--help"]
+
+services:
+  artifact-init:
+    profiles: [training]
+    image: alpine:3.22
+    network_mode: none
+    volumes:
+      - fairhire_artifacts:/artifacts
+      - fairhire_training_cache:/model-cache
+    command: ["sh", "-ec", "chown 10001:10001 /artifacts /model-cache && chmod 750 /artifacts /model-cache"]
+
+  model-jobs:
+    <<: *model-jobs
+    build:
+      context: .
+      dockerfile: training/dpo/Dockerfile
+      target: jobs
+    networks: [database, inference]
+
+  model-trainer:
+    <<: *model-jobs
+    build:
+      context: .
+      dockerfile: training/dpo/Dockerfile
+      target: trainer
+    environment:
+      <<: *model-env
+      HF_HOME: /model-cache
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      DO_NOT_TRACK: "1"
+    networks: [database, downloads]
+    volumes:
+      - fairhire_artifacts:/artifacts
+      - fairhire_training_cache:/model-cache
+
+  model-converter:
+    <<: *model-jobs
+    build:
+      context: .
+      dockerfile: training/dpo/Dockerfile
+      target: converter
+    networks: [database]
+
+volumes:
+  fairhire_training_cache:

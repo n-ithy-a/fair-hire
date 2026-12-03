@@ -105,5 +105,3 @@ def validate(req, candidates, value):
         if not all(mentions(combined, tech) for tech in req.technologies):
             return verdict("UNCLEAR", "Cited evidence does not establish the required technology.")
     return value
-
-

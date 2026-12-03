@@ -104,6 +104,7 @@ jobs:
         run: |
           docker compose -f compose.prod.yaml config -q
           docker compose -f compose.prod.yaml -f compose.prod.gpu.yaml config -q
+          docker compose -f compose.prod.yaml -f compose.training.yaml -f compose.training.gpu.yaml --profile training config -q
           bash -n scripts/backup_postgres.sh
           bash -n scripts/restore_postgres.sh
           sh -n docker/pull-qwen.sh

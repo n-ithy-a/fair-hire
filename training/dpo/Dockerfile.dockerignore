@@ -1,0 +1,9 @@
+*
+!fair_hire_extract/
+!fair_hire_extract/*.py
+!scripts/
+!scripts/assessor_replay.py
+!training/
+!training/dpo/
+!training/dpo/*.py
+!training/dpo/requirements.txt
