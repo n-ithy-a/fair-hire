@@ -9,4 +9,4 @@
 7. **Evaluation and monitoring.** Measure extraction coverage, evidence precision/recall, wrong rejections, review rate, latency, and failure cases by rubric/model version. Evaluate once on the untouched holdout.
 8. **Model adaptation.** Consider prompts or a pretrained evidence assessor before fine-tuning. Fine-tune only after enough representative recruiter-corrected examples exist and a held-out evaluation shows a measured improvement.
 
-Current implementation: step 2. The 20 synthetic resumes test the workflow; they do not justify training an LLM.
+The extraction and application-persistence slices are implemented. Evidence assessment and recruiter approval are the next steps.

@@ -36,3 +36,9 @@ python -m fair_hire_extract fixtures/resumes/FH13.pdf
 ```
 
 The extractor records page text, sorted text, positioned blocks and parse status. It does not make a hiring decision. See the extraction guide before assessing evidence.
+
+## Run the backend slice
+
+The Java 17 Spring Boot API stores synthetic applications and PDFs in
+PostgreSQL. Applications start at `PENDING_ANALYSIS`. See the [local backend
+guide](docs/backend.md) for Compose setup, API examples, and persistence checks.
