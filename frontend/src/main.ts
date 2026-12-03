@@ -1,12 +1,23 @@
 import './style.css';
-import { api, ApiError, type Application, type Job, type Outcome, type Requirement, type User } from './api';
+import {
+  api, ApiError, type Application, type Decision, type FailureType, type Job, type QwenAssessment,
+  type Requirement, type RequirementCorrection, type SupportStatus, type User,
+} from './api';
 
 const app = document.querySelector<HTMLElement>('#app')!;
 const notice = document.querySelector<HTMLElement>('#notice')!;
 let user: User | undefined;
 let organization = '';
 let renderId = 0;
-const outcomes = ['ADVANCE', 'REVIEW', 'REJECT'];
+let feedbackTimer: number | undefined;
+const outcomes: Decision[] = ['ADVANCE', 'REVIEW', 'REJECT'];
+const supportStatuses: SupportStatus[] = ['SUPPORTED', 'UNCLEAR', 'NOT_DEMONSTRATED'];
+const reviewCategories: Record<FailureType, string> = {
+  MODEL_ASSESSMENT: 'Model assessment correction',
+  RETRIEVAL: 'Missing or irrelevant evidence',
+  RUBRIC: 'Rubric issue',
+  CONFIRMED: 'Confirmed model assessment',
+};
 const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 const label = (value: string | null | undefined) => value ? value.toLowerCase().replaceAll('_', ' ').replace(/^./, x => x.toUpperCase()) : '—';
 const date = (value: string) => new Date(value).toLocaleString();
@@ -82,7 +93,8 @@ function auth(signup: boolean) {
 }
 
 function requirements(values: Requirement[]) {
-  return values.length ? `<ul class="requirements">${values.map(item => `<li><div>${tag(item.classification)} <strong>${escape(item.text)}</strong></div><p>${escape(item.acceptedEvidence)}</p></li>`).join('')}</ul>` : blank('No requirements are available.');
+  return values.length ? `<ul class="requirements">${values.map(item => `<li><div>${tag(item.classification)} <strong>${escape(item.text)}</strong></div><p>${escape(item.acceptedEvidence)}</p>
+    ${item.requiredTechnologies?.length ? `<p>Required technologies ${escape(item.requiredTechnologies.join(', '))}</p>` : ''}</li>`).join('')}</ul>` : blank('No requirements are available.');
 }
 
 function jobCards(jobs: Job[], recruiter = false) {
@@ -121,6 +133,7 @@ function requirementEditor(item?: Requirement) {
     <label>Requirement text<input name="requirement" maxlength="500" required value="${escape(item?.text)}"></label>
     <label>Priority<select name="classification"><option value="MANDATORY">Mandatory</option><option value="PREFERRED"${item?.classification === 'PREFERRED' ? ' selected' : ''}>Preferred</option></select></label>
     <label>Accepted evidence<textarea name="evidence" maxlength="1000" required>${escape(item?.acceptedEvidence)}</textarea></label>
+    <label>Required technologies (optional, one per line)<textarea name="technologies" maxlength="809">${escape(item?.requiredTechnologies?.join('\n'))}</textarea></label>
     <button type="button" class="quiet remove">Remove</button></fieldset>`;
 }
 
@@ -143,11 +156,18 @@ function editor(job?: Job) {
     if (target.classList.contains('remove') && list.children.length > 1) target.closest('fieldset')?.remove();
   });
   onForm('job-editor', async (data, event) => {
-    const definitions = data.getAll('requirement').map((value, index) => ({
-      text: String(value).trim(),
-      classification: String(data.getAll('classification')[index]) as Requirement['classification'],
-      acceptedEvidence: String(data.getAll('evidence')[index]).trim(),
-    }));
+    const definitions = data.getAll('requirement').map((value, index) => {
+      const requiredTechnologies = String(data.getAll('technologies')[index]).split('\n').map(name => name.trim()).filter(Boolean);
+      if (requiredTechnologies.length > 10 || requiredTechnologies.some(name => name.length > 80)) {
+        throw new Error('Enter up to ten technologies per requirement, using up to 80 characters per name.');
+      }
+      return {
+        text: String(value).trim(),
+        classification: String(data.getAll('classification')[index]) as Requirement['classification'],
+        acceptedEvidence: String(data.getAll('evidence')[index]).trim(),
+        requiredTechnologies,
+      };
+    });
     const saved = await api.draft(job?.id, { organizationId: organization, title: text(data, 'title'), description: text(data, 'description'), requirements: definitions });
     job = saved;
     if ((event.submitter as HTMLButtonElement)?.value === 'publish') await api.publish(saved.id);
@@ -170,8 +190,99 @@ function download(id: string, recruiter: boolean) {
   });
 }
 
+function studentStatus(item: Application) {
+  return `<p>Processing ${tag(item.processingStatus)}</p><p>Final decision ${tag(item.finalOutcome)}</p>
+    ${item.timeline?.length ? `<h2>Timeline</h2><ol>${item.timeline.map(step => `<li>${escape(label(step.status))} · ${escape(date(step.at))}</li>`).join('')}</ol>` : ''}
+    ${item.finalOutcome && item.feedback ? `<h2>Feedback</h2><p class="written-feedback">${escape(item.feedback)}</p>` : ''}`;
+}
+
+function refreshStudentStatus(item: Application, active: () => boolean) {
+  if (item.finalOutcome) return;
+  const section = document.querySelector<HTMLElement>('#student-status')!;
+  const visible = studentStatus(item);
+  feedbackTimer = window.setTimeout(async () => {
+    if (!active()) return;
+    let latest = item;
+    try {
+      if (!document.hidden) latest = await api.application(item.id);
+      if (!active()) return;
+      const updated = studentStatus(latest);
+      if (updated !== visible) section.innerHTML = updated;
+    } catch (error) {
+      if (!active()) return;
+      if (error instanceof ApiError && error.status === 401) {
+        user = undefined;
+        go('/');
+        return;
+      }
+    }
+    refreshStudentStatus(latest, active);
+  }, 10000);
+}
+
+function qwenEvidence(qwen?: QwenAssessment) {
+  if (!qwen) return '';
+  const judgment = qwen.judgment;
+  return `<details class="qwen-evidence"><summary>Qwen assessment and evidence</summary>
+    ${judgment ? `<p>${tag(judgment.status)} ${escape(judgment.reason)}</p>` : ''}
+    ${qwen.error ? `<p>${escape(qwen.error)}</p>` : ''}
+    ${qwen.passages.map(span => `<blockquote><p>${escape(span.quote)}</p><footer>Page ${escape(span.page)} · Evidence ${escape(span.id)}${judgment?.spanIds.includes(span.id) ? ' · Cited by Qwen' : ''}</footer></blockquote>`).join('')}
+    </details>`;
+}
+
+function requirementReview(requirementId: string, qwen?: QwenAssessment) {
+  const id = escape(requirementId);
+  const passages = qwen?.passages ?? [];
+  return `<details class="requirement-review"><summary>Review this requirement</summary>
+    <label>Reviewed status<select form="decision" name="status-${id}"><option value="">Skip this requirement</option>
+      ${supportStatuses.map(status => `<option value="${status}">${label(status)}</option>`).join('')}</select></label>
+    <label>Review category<select form="decision" name="category-${id}">
+      ${Object.entries(reviewCategories).filter(([value]) => value !== 'CONFIRMED' || qwen?.judgment)
+        .map(([value, title]) => `<option value="${value}">${escape(title)}</option>`).join('')}</select></label>
+    <label>Assessment reason<textarea form="decision" name="reason-${id}" maxlength="400"></textarea></label>
+    ${passages.length ? `<fieldset class="requirement"><legend>Verified evidence</legend>
+      ${passages.map(span => `<label class="check"><input type="checkbox" form="decision" name="evidence-${id}" value="${escape(span.id)}">
+        <span>Page ${escape(span.page)} · ${escape(span.quote)}</span></label>`).join('')}</fieldset>` : ''}
+    ${qwen?.judgment && passages.length ? `<label class="check"><input type="checkbox" form="decision" name="training-${id}">
+      <span>Approve this verified model correction for training. Keep identifying information out of the assessment reason.</span></label>` : ''}
+    </details>`;
+}
+
+function recordedCorrection(correction: RequirementCorrection) {
+  return `<section><h4>Recruiter requirement review</h4>
+    <p>${tag(correction.status)} ${escape(reviewCategories[correction.failureType])}</p>
+    <p class="written-feedback">${escape(correction.reason)}</p>
+    ${correction.spanIds.length ? `<p>Verified evidence ${escape(correction.spanIds.join(', '))}</p>` : ''}
+    ${correction.trainingApproved ? '<p>Approved for model training.</p>' : ''}</section>`;
+}
+
+function collectCorrections(data: FormData, assessments: { requirementId: string; text: string }[],
+                            qwenByRequirement: Map<string, QwenAssessment>): RequirementCorrection[] {
+  return assessments.flatMap(({ requirementId, text: requirementText }) => {
+    const status = text(data, 'status-' + requirementId) as SupportStatus;
+    const reason = text(data, 'reason-' + requirementId);
+    const spanIds = data.getAll('evidence-' + requirementId).map(String);
+    const failureType = text(data, 'category-' + requirementId) as FailureType;
+    const trainingApproved = data.has('training-' + requirementId);
+    if (!status) {
+      if (reason || spanIds.length || trainingApproved) throw new Error(`Select a reviewed status for “${requirementText}”.`);
+      return [];
+    }
+    if (!reason) throw new Error(`Enter an assessment reason for “${requirementText}”.`);
+    if (spanIds.length > 4) throw new Error(`Select up to four passages for “${requirementText}”.`);
+    if (failureType === 'CONFIRMED' && status !== qwenByRequirement.get(requirementId)?.judgment?.status) {
+      throw new Error(`A confirmation for “${requirementText}” must match the Qwen status.`);
+    }
+    if (trainingApproved && (failureType !== 'MODEL_ASSESSMENT' || (status !== 'UNCLEAR' && !spanIds.length))) {
+      throw new Error(`Training approval requires a model assessment correction with evidence for any explicit judgment on “${requirementText}”.`);
+    }
+    return [{ requirementId, status, reason, spanIds, failureType, trainingApproved }];
+  });
+}
+
 async function show() {
   const current = ++renderId;
+  window.clearTimeout(feedbackTimer);
   notice.textContent = '';
   const path = route().split('?')[0].split('/').filter(Boolean);
   if (!user) return auth(path[0] === 'signup');
@@ -196,11 +307,11 @@ async function show() {
         const item = await api.application(path[1]);
         if (!active()) return;
         set(`<p>${link('/applications', 'My applications')}</p><h1>Application status</h1><section class="card">
-          <p>Application ID <code>${escape(item.id)}</code></p><p>Processing ${tag(item.processingStatus)}</p><p>Final decision ${tag(item.finalOutcome)}</p>
-          ${item.timeline?.length ? `<h2>Timeline</h2><ol>${item.timeline.map(step => `<li>${escape(label(step.status))} · ${escape(date(step.at))}</li>`).join('')}</ol>` : ''}
-          ${item.finalOutcome && item.feedback ? `<h2>Feedback</h2><p>${escape(item.feedback)}</p>` : ''}
+          <p>Application ID <code>${escape(item.id)}</code></p>
+          <div id="student-status" aria-live="polite">${studentStatus(item)}</div>
           <button id="download" class="quiet">Download résumé</button></section>`);
         download(item.id, false);
+        refreshStudentStatus(item, active);
       }
     } else if (path[1] === 'jobs') {
       if (!organization) return set(blank('No organization membership is available.'));
@@ -226,27 +337,43 @@ async function show() {
     } else if (path[1] === 'applications' && path[2]) {
       const item = await api.reviewDetail(path[2]);
       if (!active()) return;
+      const canReview = !item.finalOutcome && !!item.proposedOutcome;
+      const qwenByRequirement = new Map(item.qwenAssessments?.map(result => [result.requirementId, result]));
+      const correctionByRequirement = new Map(item.corrections?.map(correction => [correction.requirementId, correction]));
       set(`<p>${link('/recruiter/jobs/' + item.jobId + '/applications', 'Back to applications')}</p>
         <h1>${escape(item.applicantName)}</h1><p>${escape(item.applicantEmail)} · Rubric v${escape(item.rubricVersion)}</p>
         <div class="summary"><div>Processing ${tag(item.processingStatus)}</div><div>System proposal ${tag(item.proposedOutcome)}</div><div>Final decision ${tag(item.finalOutcome)}</div></div>
-        ${item.finalOutcome && item.review?.reason ? `<p><strong>Recruiter reason</strong> ${escape(item.review?.reason)}</p>` : ''}
+        ${item.review ? `<p class="written-feedback"><strong>Private decision reason</strong> ${escape(item.review.reason)}</p>
+          ${item.review.publicFeedback ? `<p class="written-feedback"><strong>Published student feedback</strong> ${escape(item.review.publicFeedback)}</p>` : ''}` : ''}
         <button id="download" class="quiet">Download résumé</button>
         <h2>Requirement assessments</h2>
         ${item.analysisError ? `<p class="error" role="alert">${escape(item.analysisError)}</p>` : ''}
-        ${item.assessments?.length ? item.assessments.map(assessment => `<article class="card assessment">
+        ${item.assessments?.length ? item.assessments.map(assessment => {
+          const qwen = qwenByRequirement.get(assessment.requirementId);
+          const correction = correctionByRequirement.get(assessment.requirementId);
+          return `<article class="card assessment">
           <h3>${escape(assessment.text || assessment.requirementId)}</h3><p>${tag(assessment.classification)} ${tag(assessment.supportStatus)}</p><p>${escape(assessment.explanation)}</p>
           ${assessment.quote ? `<blockquote>${escape(assessment.quote)}</blockquote><p>Page ${escape(assessment.pageNumber || 'unknown')}${assessment.startOffset != null && assessment.endOffset != null ? ` · Characters ${escape(assessment.startOffset)}–${escape(assessment.endOffset)}` : ''}</p>` : ''}
           ${assessment.retrievalScore == null ? '' : `<p class="hint">Retrieval score ${escape(assessment.retrievalScore)} measures match strength. Verify the quoted evidence before deciding.</p>`}
-          </article>`).join('') : blank('No assessments are available yet. Check again after processing.')}
-        ${!item.finalOutcome && item.proposedOutcome ? `<form id="decision" class="card form-card"><h2>Record recruiter decision</h2>
-          <p class="hint">Choose the proposed outcome to approve it, or choose a different outcome to override it.</p>
+          ${qwenEvidence(qwen)}
+          ${correction ? recordedCorrection(correction) : ''}
+          ${canReview ? requirementReview(assessment.requirementId, qwen) : ''}
+          </article>`;
+        }).join('') : blank('No assessments are available yet. Check again after processing.')}
+        ${canReview ? `<form id="decision" class="card form-card"><h2>Record recruiter decision</h2>
           <label for="decision-outcome">Decision</label><select id="decision-outcome" name="outcome" required><option value="">Select an outcome</option>${outcomes.map(value => `<option value="${value}">${label(value)}</option>`).join('')}</select>
-          <label>Reason<textarea name="reason" required maxlength="2000"></textarea></label>${formError}
+          <label>Private decision reason<textarea name="reason" required maxlength="2000"></textarea></label>
+          <label>Publish feedback to the student (optional)<textarea name="publicFeedback" maxlength="2000"></textarea></label>${formError}
           <button type="submit">Record decision</button></form>` : ''}`);
       download(item.id, true);
-      if (!item.finalOutcome && item.proposedOutcome) onForm('decision', async data => {
-        await api.decide(item.id, text(data, 'outcome') as Outcome, text(data, 'reason'));
-        await show();
+      if (canReview) onForm('decision', async data => {
+        await api.decide(item.id, {
+          outcome: text(data, 'outcome') as Decision,
+          reason: text(data, 'reason'),
+          publicFeedback: text(data, 'publicFeedback') || undefined,
+          corrections: collectCorrections(data, item.assessments ?? [], qwenByRequirement),
+        });
+        if (active()) await show();
       });
     } else {
       set(`<h1>Page not found</h1><p>${link(defaultPath(), 'Return to jobs')}</p>`);

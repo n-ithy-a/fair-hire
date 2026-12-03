@@ -11,13 +11,16 @@ Python directly.
 | Session | GET /auth/me returns id, email, role and organizations (id, name). POST /auth/logout ends the session. |
 | Student | GET /jobs and /jobs/{id} show published jobs and visible requirements. POST /jobs/{id}/applications uses multipart name, email and resume. GET /applications and /applications/{id} return owned metadata, timeline and final-only feedback. GET /applications/{id}/resume returns PDF bytes. |
 | Recruiter | GET /recruiter/jobs?organizationId=... lists organization jobs. POST /recruiter/jobs and PUT /recruiter/jobs/{id} save draft title, description, organizationId and requirements. POST /recruiter/jobs/{id}/publish creates a rubric version. |
-| Recruiter | GET /recruiter/jobs/{id}/applications optionally filters by outcome. GET /recruiter/applications/{id} exposes assessments and analysisError. GET /recruiter/applications/{id}/resume returns the original PDF. POST /recruiter/applications/{id}/review takes outcome and reason. |
+| Recruiter | GET /recruiter/jobs/{id}/applications optionally filters by outcome. GET /recruiter/applications/{id} exposes assessments, Qwen judgments and passages, and recorded corrections. GET /recruiter/applications/{id}/resume returns the original PDF. POST /recruiter/applications/{id}/review takes outcome, private reason, optional publicFeedback, and requirement corrections. |
 
 Each requirement has text, MANDATORY or PREFERRED classification, and
-acceptedEvidence. Published requirements have an ID. Recruiter assessments
+acceptedEvidence. It can also list explicit requiredTechnologies. Published requirements have an ID. Recruiter assessments
 include requirement ID, support status, explanation, and optional quote, page,
 offsets, and retrieval score. Status, system proposal, and final decision are
-separate. Students see final feedback only when a decision exists.
+separate. Each correction supplies requirementId, status, reason, failureType,
+spanIds, and trainingApproved. Evidence IDs refer to that requirement's Qwen
+passages. Training approval is available for verified model assessment corrections.
+Students see published feedback with their final decision.
 
 Spring owns authorization. Session cookies are HTTP-only, and the browser sends
 the CSRF header returned by Spring on state-changing requests. The client

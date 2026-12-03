@@ -1,3 +1,5 @@
-dist
 node_modules
-.npm
+dist
+*.local
+.env
+.env.*

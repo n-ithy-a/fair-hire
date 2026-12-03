@@ -1,10 +1,27 @@
 export type Outcome = 'ADVANCE' | 'REVIEW' | 'REJECT' | 'REVIEW_PARSE';
-export type Requirement = { id?: string | null; text: string; classification: 'MANDATORY' | 'PREFERRED'; acceptedEvidence: string };
+export type Decision = Exclude<Outcome, 'REVIEW_PARSE'>;
+export type SupportStatus = 'SUPPORTED' | 'UNCLEAR' | 'NOT_DEMONSTRATED';
+export type Judgment = { status: SupportStatus; reason: string; spanIds: string[] };
+export type FailureType = 'MODEL_ASSESSMENT' | 'RETRIEVAL' | 'RUBRIC' | 'CONFIRMED';
+export type RequirementCorrection = Judgment & { requirementId: string; failureType: FailureType; trainingApproved: boolean };
+export type QwenAssessment = {
+  requirementId: string;
+  judgment: Judgment | null;
+  passages: { id: string; quote: string; page: number }[];
+  error?: string | null;
+};
+export type Requirement = { id?: string | null; text: string; classification: 'MANDATORY' | 'PREFERRED'; acceptedEvidence: string; requiredTechnologies?: string[] };
 export type Job = { id: string; title: string; description: string; organizationId: string; published: boolean; rubricVersion?: number | null; requirements: Requirement[] };
 export type User = { id: string; email: string; role: 'STUDENT' | 'RECRUITER'; organizations: { id: string; name: string }[] };
 export type Application = { id: string; jobId: string; applicantName: string; applicantEmail: string; submittedAt: string; rubricVersion: number; processingStatus: string; proposedOutcome?: Outcome | null; finalOutcome?: Outcome | null; feedback?: string | null; timeline?: { status: string; at: string }[] };
 export type Assessment = { requirementId: string; text: string; classification: string; supportStatus: string; explanation: string; retrievalScore?: number | null; quote?: string | null; pageNumber?: number | null; startOffset?: number | null; endOffset?: number | null };
-export type Detail = Application & { assessments?: Assessment[]; analysisError?: string | null; review?: { reviewerId: string; action: string; outcome: Outcome; reason: string; createdAt: string } | null };
+export type Detail = Application & {
+  assessments?: Assessment[];
+  qwenAssessments?: QwenAssessment[];
+  corrections?: RequirementCorrection[];
+  analysisError?: string | null;
+  review?: { reviewerId: string; action: string; outcome: Decision; reason: string; createdAt: string; publicFeedback?: string | null } | null;
+};
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -37,7 +54,7 @@ export const api = {
   jobs: () => request<Job[]>('/jobs'),
   job: (job: string) => request<Job>(`/jobs/${id(job)}`),
   applications: () => request<Application[]>('/applications'),
-  application: (app: string) => request<Application>(`/applications/${id(app)}`),
+  application: (app: string) => request<Application>(`/applications/${id(app)}`, { cache: 'no-store' }),
   apply: (job: string, body: FormData) => request<{ id: string }>(`/jobs/${id(job)}/applications`, { method: 'POST', body }),
   recruiterJobs: (org: string) => request<Job[]>(`/recruiter/jobs?organizationId=${id(org)}`),
   draft: (job: string | undefined, body: Pick<Job, 'organizationId' | 'title' | 'description' | 'requirements'>) =>
@@ -46,6 +63,6 @@ export const api = {
   reviewList: (job: string, outcome: string) => request<Application[]>(`/recruiter/jobs/${id(job)}/applications${outcome ? '?outcome=' + id(outcome) : ''}`),
   reviewDetail: (app: string) => request<Detail>(`/recruiter/applications/${id(app)}`),
   resume: (app: string, recruiter = false) => request<Blob>(`/${recruiter ? 'recruiter/' : ''}applications/${id(app)}/resume`, {}, true),
-  decide: (app: string, outcome: Outcome, reason: string) =>
-    request<Detail>(`/recruiter/applications/${id(app)}/review`, json('POST', { outcome, reason })),
+  decide: (app: string, review: { outcome: Decision; reason: string; publicFeedback?: string; corrections: RequirementCorrection[] }) =>
+    request<Detail>(`/recruiter/applications/${id(app)}/review`, json('POST', review)),
 };

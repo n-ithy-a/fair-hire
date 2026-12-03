@@ -45,12 +45,25 @@ test('mock browser contract supports student submission and recruiter review wit
     assert.equal((await send(review, student)).status, 403);
     assert.equal(await (await send(review + '/resume', recruiter)).text(), pdf);
     assert.equal((await (await send(direct, student)).json()).proposedOutcome, null);
-    assert.equal((await send(review + '/review', recruiter, json({ outcome: 'ADVANCE', reason: 'Verified the concrete contribution.' }))).status, 200);
+    const reviewed = await send(review + '/review', recruiter, json({
+      outcome: 'ADVANCE',
+      reason: 'Verified the concrete contribution.',
+      publicFeedback: 'Your tests demonstrated the contribution.',
+      corrections: [{
+        requirementId: job.requirements[0].id, status: 'SUPPORTED', reason: 'Endpoint tests satisfy the verification criterion.',
+        failureType: 'MODEL_ASSESSMENT', spanIds: ['mock-evidence'], trainingApproved: true,
+      }],
+    }));
+    assert.equal(reviewed.status, 200);
+    const recruiterDetail = await reviewed.json();
+    assert.equal(recruiterDetail.corrections[0].status, 'SUPPORTED');
     const candidate = await (await send(direct, student)).json();
     assert.equal(candidate.finalOutcome, 'ADVANCE');
-    assert(candidate.feedback);
+    assert.equal(candidate.feedback, 'Your tests demonstrated the contribution.');
     assert.equal(candidate.review, undefined);
     assert.equal(candidate.assessments, undefined);
+    assert.equal(candidate.qwenAssessments, undefined);
+    assert.equal(candidate.corrections, undefined);
     await send('/auth/logout', student, { method: 'POST' });
     assert.equal((await send(direct, student)).status, 401);
   } finally {

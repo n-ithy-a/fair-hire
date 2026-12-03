@@ -13,7 +13,7 @@ const example: Job = {
 const password = 'local-demo-only';
 
 type MockApplication = { owner: string; detail: Detail; pdf: Buffer };
-const candidate = ({ assessments, analysisError, review, proposedOutcome, ...rest }: Detail) => ({ ...rest, proposedOutcome: null });
+const candidate = ({ assessments, analysisError, review, proposedOutcome, qwenAssessments, corrections, ...rest }: Detail) => ({ ...rest, proposedOutcome: null });
 
 export function createMock() {
   const users = new Map([recruiter, demoStudent].map(user => [user.email, { user, password }]));
@@ -107,6 +107,11 @@ export function createMock() {
             rubricVersion: job.rubricVersion || 1, submittedAt: at, processingStatus: 'NEEDS_REVIEW', proposedOutcome: 'REVIEW',
             timeline: ['SUBMITTED', 'PROCESSING', 'NEEDS_REVIEW'].map(status => ({ status, at })),
             assessments: job.requirements.map(item => ({ requirementId: item.id || '', text: item.text, classification: item.classification, supportStatus: 'UNCLEAR', explanation: 'Mock fixture. A recruiter must assess the submitted evidence.' })),
+            qwenAssessments: job.requirements.map(item => ({
+              requirementId: item.id || '',
+              judgment: { status: 'UNCLEAR', reason: 'The mock response did not establish verification.', spanIds: ['mock-evidence'] },
+              passages: [{ id: 'mock-evidence', quote: 'Mock fixture: verified a Java API using endpoint tests.', page: 1 }],
+            })),
           } });
           return send(res, 201, { id, processingStatus: 'NEEDS_REVIEW' });
         }
@@ -161,13 +166,16 @@ export function createMock() {
           const input = await body();
           if (!feedback(input.outcome) || !String(input.reason || '').trim()) return fail(400, 'Select an outcome and enter a reason.');
           if (app.detail.finalOutcome) return fail(409, 'Application already has a final decision.');
+          const publicFeedback = typeof input.publicFeedback === 'string' ? input.publicFeedback.trim() : '';
           app.detail.finalOutcome = input.outcome;
           app.detail.review = {
             outcome: input.outcome, reason: input.reason, reviewerId: user.id,
             action: input.outcome === app.detail.proposedOutcome ? 'APPROVE' : 'OVERRIDE',
             createdAt: new Date().toISOString(),
+            publicFeedback: publicFeedback || null,
           };
-          app.detail.feedback = feedback(input.outcome);
+          app.detail.corrections = input.corrections ?? [];
+          app.detail.feedback = publicFeedback || feedback(input.outcome);
           app.detail.timeline?.push({ status: 'FINAL_DECISION', at: new Date().toISOString() });
           return send(res, 200, app.detail);
         }
