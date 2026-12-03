@@ -38,6 +38,6 @@ class AnalysisWorkerTest {
     private AnalysisWorker.Result result(String parse, String error, String support, String quote, int start, int end) {
         return new AnalysisWorker.Result("v1", request.applicationId(), request.rubricVersionId(), HASH, parse,
             "fixture-v1", "none", "none", List.of(new AnalysisWorker.Page(1, "🎸\nJava", "TEXT_OK")),
-            List.of(new AnalysisWorker.Assessment(requirement, support, "Synthetic evidence", 99.0, quote, 1, start, end)), error);
+            List.of(new AnalysisWorker.Assessment(requirement, support, "Synthetic evidence", 99.0, quote, 1, start, end)), error, List.of());
     }
 }

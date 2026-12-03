@@ -1,6 +1,7 @@
 """Internal deterministic retrieval/assessment adapter. Run python -m fair_hire_extract.analyzer."""
 
 from base64 import b64decode
+from dataclasses import asdict
 from binascii import Error as Base64Error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -9,11 +10,13 @@ import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
+from time import monotonic
 from uuid import UUID
 
 from .evidence import assess_nomic, spans
 from .pdf import extract_pdf
 from .retrieval import compare
+from .qwen import PROMPT_VERSION, qwen_messages, raw_response, validate
 
 
 MAX_REQUEST_BYTES = 3 * 1024 * 1024
@@ -86,6 +89,38 @@ def requirement_assessment(requirement, candidates, parse_ok):
     return evidence
 
 
+def shadow_assessments(requirements, shortlists):
+    url = os.environ.get("FAIR_HIRE_QWEN_URL")
+    model = os.environ.get("FAIR_HIRE_QWEN_MODEL")
+    if not url or not model or not shortlists:
+        return []
+    deadline = monotonic() + 180
+    results = []
+    for raw, (requirement, passages) in zip(requirements, shortlists, strict=True):
+        messages = qwen_messages(requirement, passages)
+        result = {
+            "requirementId": raw["id"], "model": model, "promptVersion": PROMPT_VERSION,
+            "messages": messages, "passages": [asdict(item) for item in passages],
+            "judgment": None, "rawResponse": None, "error": None,
+        }
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            result["error"] = "Shadow inference time budget exhausted."
+        else:
+            try:
+                result["rawResponse"] = raw_response(model, messages, url, min(40, remaining))
+                value = json.loads(result["rawResponse"])
+                checked = validate(requirement, passages, value)
+                if checked == value:
+                    result["judgment"] = checked
+                else:
+                    result["error"] = checked["reason"]
+            except (OSError, ValueError, TypeError, AttributeError, KeyError):
+                result["error"] = "Qwen returned an invalid response or was unavailable."
+        results.append(result)
+    return results
+
+
 def analyze(body):
     application, rubric, pdf, requirements = validated_request(body)
     with TemporaryDirectory() as directory:
@@ -113,15 +148,17 @@ def analyze(body):
                      else "deterministic-bm25-adapter-v1")
     embedding_version = "none"
     assessments = []
+    shortlists = []
     if mode == "nomic" and candidates:
         try:
             pages = {page["page_number"]: page["text"] for page in extracted_pages}
-            assessments = [assess_nomic(req, candidates, pages) for req in requirements]
+            assessments = [assess_nomic(req, candidates, pages, shortlists) for req in requirements]
             embedding_version = "nomic-ai/nomic-embed-text-v1.5"
         except Exception:
             LOG.exception("Nomic evidence assessment unavailable")
             error = "The configured Nomic evidence pipeline failed. Manual review is needed."
             candidates = []
+            shortlists.clear()
     if not assessments:
         assessments = [requirement_assessment(req, candidates, parse_ok) for req in requirements]
     return {
@@ -131,6 +168,7 @@ def analyze(body):
         "pages": [{"pageNumber": page["page_number"], "text": page["text"], "status": page["status"]}
                   for page in extracted_pages],
         "assessments": assessments,
+        "qwenAssessments": shadow_assessments(requirements, shortlists),
         "error": error,
     }
 

@@ -210,7 +210,7 @@ def requirement_for(raw):
     return Requirement(key, text, accepted, tuple(raw.get("requiredTechnologies", ())))
 
 
-def assess_nomic(raw, candidates, pages):
+def assess_nomic(raw, candidates, pages, selected_passages=None):
     requirement = requirement_for(raw)
     dense = ranked(requirement, candidates, "nomic")
     selected = shortlist(requirement, candidates, "technology-slots", dense=dense)
@@ -219,6 +219,10 @@ def assess_nomic(raw, candidates, pages):
     original = pages[cited.page]
     if original[cited.start:cited.end] != cited.quote:
         raise ValueError("The selected citation does not match the extracted page.")
+    if selected_passages is not None:
+        if any(pages[item.page][item.start:item.end] != item.quote for item in selected):
+            raise ValueError("The shortlist contains an invalid citation.")
+        selected_passages.append((requirement, selected))
     start = len(original[:cited.start].encode("utf-16-le")) // 2
     end = start + len(cited.quote.encode("utf-16-le")) // 2
     return {

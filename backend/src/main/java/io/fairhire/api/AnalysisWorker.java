@@ -1,6 +1,7 @@
 package io.fairhire.api;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.HashMap;
@@ -37,7 +38,7 @@ class AnalysisWorker {
                       String quote, Integer pageNumber, Integer startOffset, Integer endOffset) {}
     record Result(String schemaVersion, UUID applicationId, UUID rubricVersionId, String sha256, String parseStatus,
                   String modelVersion, String embeddingVersion, String promptVersion,
-                  List<Page> pages, List<Assessment> assessments, String error) {}
+                  List<Page> pages, List<Assessment> assessments, String error, List<JsonNode> qwenAssessments) {}
 
     private final JdbcClient db;
     private final Jobs jobs;
@@ -55,7 +56,7 @@ class AnalysisWorker {
         this.json = json;
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
         var factory = new JdkClientHttpRequestFactory(client);
-        factory.setReadTimeout(Duration.ofSeconds(8));
+        factory.setReadTimeout(Duration.ofSeconds(220));
         this.analyzer = RestClient.builder().baseUrl(url).requestFactory(factory).build();
     }
 
@@ -109,7 +110,7 @@ class AnalysisWorker {
         }
         var claim = new Claim(ready.applicationId(), ready.attemptCount() + 1);
         db.sql("""
-            UPDATE processing_jobs SET status = 'RUNNING', attempt_count = :attempt, lease_until = now() + interval '30 seconds'
+            UPDATE processing_jobs SET status = 'RUNNING', attempt_count = :attempt, lease_until = now() + interval '250 seconds'
              WHERE application_id = :id
             """).param("id", claim.applicationId()).param("attempt", claim.attemptCount()).update();
         db.sql("INSERT INTO processing_attempts (application_id, attempt) VALUES (:id, :attempt)")
@@ -221,6 +222,15 @@ class AnalysisWorker {
                 .param("score", assessment.retrievalScore()).param("quote", assessment.quote())
                 .param("page", assessment.pageNumber()).param("start", assessment.startOffset()).param("end", assessment.endOffset())
                 .update();
+        }
+        if (result.qwenAssessments() != null) {
+            for (var shadow : result.qwenAssessments()) {
+                db.sql("""
+                    INSERT INTO qwen_assessment_runs (run_id, requirement_id, payload)
+                    VALUES (:run, :requirement, CAST(:payload AS jsonb))
+                    """).param("run", run).param("requirement", UUID.fromString(shadow.path("requirementId").asText()))
+                    .param("payload", shadow.toString()).update();
+            }
         }
         db.sql("UPDATE applications SET processing_status = 'ANALYZED', proposed_outcome = :outcome WHERE id = :id")
             .param("outcome", outcome(result, requirements)).param("id", claim.applicationId()).update();

@@ -70,6 +70,27 @@ class AnalyzerTests(unittest.TestCase):
         start, end = evidence["startOffset"], evidence["endOffset"]
         self.assertEqual(page["text"].encode("utf-16-le")[2 * start:2 * end].decode("utf-16-le"), evidence["quote"])
 
+    def test_shadow_preserves_checklist_and_rejects_unknown_citation(self):
+        body = request((FIXTURES / "FH01.pdf").read_bytes())
+        settings = {"FAIR_HIRE_RETRIEVAL": "nomic", "FAIR_HIRE_QWEN_URL": "http://ollama:11434",
+                    "FAIR_HIRE_QWEN_MODEL": "test"}
+        with patch.dict("os.environ", settings), patch(
+            "fair_hire_extract.evidence.local_scores", side_effect=lambda model, query, texts: [0.5] * len(texts)
+        ), patch("fair_hire_extract.analyzer.raw_response") as infer:
+            infer.return_value = '{"status":"UNCLEAR","reason":"Ownership is uncertain.","spanIds":[]}'
+            baseline = analyze(body)
+            infer.return_value = '{"status":"SUPPORTED","reason":"The work is shown.","spanIds":["invented"]}'
+            invalid = analyze(body)
+            infer.side_effect = OSError("unavailable")
+            unavailable = analyze(body)
+        self.assertEqual(baseline["qwenAssessments"][0]["judgment"]["status"], "UNCLEAR")
+        self.assertTrue(baseline["qwenAssessments"][0]["passages"])
+        self.assertIsNone(invalid["qwenAssessments"][0]["judgment"])
+        self.assertIn("unknown", invalid["qwenAssessments"][0]["error"])
+        self.assertIsNone(unavailable["qwenAssessments"][0]["judgment"])
+        self.assertEqual(baseline["assessments"], invalid["assessments"])
+        self.assertEqual(baseline["assessments"], unavailable["assessments"])
+
     def test_model_failure_routes_to_unclear(self):
         body = request((FIXTURES / "FH01.pdf").read_bytes())
         with patch.dict("os.environ", {"FAIR_HIRE_RETRIEVAL": "nomic"}), patch(

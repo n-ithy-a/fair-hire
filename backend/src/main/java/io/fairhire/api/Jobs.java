@@ -23,11 +23,25 @@ class Jobs {
     enum Classification { MANDATORY, PREFERRED }
 
     record DraftRequirement(@NotBlank @Size(max = 500) String text, @NotNull Classification classification,
-                            @NotBlank @Size(max = 1000) String acceptedEvidence) {}
+                            @NotBlank @Size(max = 1000) String acceptedEvidence,
+                            @Size(max = 10) List<@NotBlank @Size(max = 80) String> requiredTechnologies) {
+        DraftRequirement {
+            if (requiredTechnologies == null) {
+                requiredTechnologies = List.of();
+            }
+        }
+    }
     record Draft(@NotNull UUID organizationId, @NotBlank @Size(max = 140) String title,
                  @NotBlank @Size(max = 4000) String description,
                  @NotEmpty @Size(max = 25) List<@NotNull @Valid DraftRequirement> requirements) {}
-    record Requirement(UUID id, String text, Classification classification, String acceptedEvidence) {}
+    record Requirement(UUID id, String text, Classification classification, String acceptedEvidence,
+                       List<String> requiredTechnologies) {
+        Requirement(UUID id, String text, Classification classification, String acceptedEvidence) {
+            this(id, text, classification, acceptedEvidence, List.of());
+        }
+    }
+    private record RequirementRow(UUID id, String text, Classification classification, String acceptedEvidence,
+                                  String requiredTechnologies) {}
     record Job(UUID id, UUID organizationId, String title, String description, boolean published,
                Integer rubricVersion, List<Requirement> requirements) {}
     record Rubric(UUID id, int version) {}
@@ -114,11 +128,12 @@ class Jobs {
         for (var requirement : draft) {
             db.sql("""
                 INSERT INTO rubric_requirements
-                    (id, rubric_version_id, position, classification, requirement_text, accepted_evidence)
-                VALUES (:id, :rubric, :position, :classification, :text, :evidence)
+                    (id, rubric_version_id, position, classification, requirement_text, accepted_evidence, required_technologies)
+                VALUES (:id, :rubric, :position, :classification, :text, :evidence, CAST(:technologies AS jsonb))
                 """).param("id", UUID.randomUUID()).param("rubric", rubricId)
                 .param("position", ++position).param("classification", requirement.classification().name())
-                .param("text", requirement.text().strip()).param("evidence", requirement.acceptedEvidence().strip()).update();
+                .param("text", requirement.text().strip()).param("evidence", requirement.acceptedEvidence().strip())
+                .param("technologies", toJson(requirement.requiredTechnologies().stream().map(String::strip).toList())).update();
         }
         db.sql("UPDATE jobs SET published_title = title, published_description = description WHERE id = :id")
             .param("id", id).update();
@@ -158,23 +173,28 @@ class Jobs {
 
     List<Requirement> requirements(UUID rubric) {
         return db.sql("""
-            SELECT id, requirement_text AS text, classification, accepted_evidence
+            SELECT id, requirement_text AS text, classification, accepted_evidence, CAST(required_technologies AS text) AS required_technologies
               FROM rubric_requirements WHERE rubric_version_id = :rubric ORDER BY position
-            """).param("rubric", rubric).query(Requirement.class).list();
+            """).param("rubric", rubric).query(RequirementRow.class).list().stream().map(row -> new Requirement(row.id(), row.text(), row.classification(),
+                row.acceptedEvidence(), fromJson(row.requiredTechnologies(), new TypeReference<List<String>>() {}))).toList();
     }
 
     private Job view(JobRow row, boolean draft) {
         var current = latestRubric(row.id());
         var requirements = draft
-            ? draftRequirements(row).stream().map(r -> new Requirement(null, r.text(), r.classification(), r.acceptedEvidence())).toList()
+            ? draftRequirements(row).stream().map(r -> new Requirement(null, r.text(), r.classification(), r.acceptedEvidence(), r.requiredTechnologies())).toList()
             : requirements(current.id());
         return new Job(row.id(), row.organizationId(), row.title(), row.description(), row.published(),
             current == null ? null : current.version(), requirements);
     }
 
     private List<DraftRequirement> draftRequirements(JobRow row) {
+        return fromJson(row.draftRequirements(), new TypeReference<List<DraftRequirement>>() {});
+    }
+
+    private <T> List<T> fromJson(String value, TypeReference<List<T>> type) {
         try {
-            return json.readValue(row.draftRequirements(), new TypeReference<>() {});
+            return json.readValue(value, type);
         } catch (JsonProcessingException error) {
             throw new IllegalStateException("Invalid stored draft rubric", error);
         }

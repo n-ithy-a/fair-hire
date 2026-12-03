@@ -121,7 +121,13 @@ class ApplicationService {
             null, summary.finalOutcome(), summary.submittedAt());
         var events = db.sql("SELECT status, created_at AS at FROM application_events WHERE application_id = :id ORDER BY id")
             .param("id", summary.id()).query(Event.class).list();
-        return new StudentSummary(student, events, candidateFeedback(summary.finalOutcome()));
+        String feedback = null;
+        if (summary.finalOutcome() != null) {
+            feedback = db.sql("SELECT message FROM student_feedback WHERE application_id = :id")
+                .param("id", summary.id()).query(String.class).optional()
+                .orElseGet(() -> candidateFeedback(summary.finalOutcome()));
+        }
+        return new StudentSummary(student, events, feedback);
     }
 
     static String candidateFeedback(String outcome) {
