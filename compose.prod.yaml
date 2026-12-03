@@ -1,6 +1,7 @@
 services:
   db:
-    image: postgres:16-alpine
+    image: fairhire/db:production
+    build: ./docker/postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-fairhire}
