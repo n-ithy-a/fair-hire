@@ -1,148 +1,148 @@
-# Local application backend
+# Fair-Hire local workflow
 
-This slice runs the Java 17 Spring Boot API with PostgreSQL 16 and Flyway.
-Use Docker with the Compose v2 plugin and Python 3.10+ for the smoke test.
-Run all commands from the repository root.
+Spring Boot on Java 17 owns accounts, organizations, job drafts, published
+rubrics, submitted applications, and final recruiter decisions. PostgreSQL 16
+and Flyway make those records durable. Python extracts the original PDF and
+retrieves passages. The frontend talks to Spring through a same-origin proxy.
 
-## Start and smoke-test
+## Start the local stack
 
-For a new Compose project, copy `.env.example` to the ignored `.env` file
-(`cp .env.example .env` in Bash or `Copy-Item .env.example .env` in PowerShell).
-Generate a local password with this command, then put the result in
-`POSTGRES_PASSWORD` in `.env`:
-
-```bash
-python -c "import secrets; print(secrets.token_hex(24))"
-```
-
-Keep the existing password when reusing a PostgreSQL volume. PostgreSQL
-initializes the database password only on first creation of the volume.
-Compose reads the connection settings from `.env` or the shell environment.
+Use Docker Compose v2 and Python 3.10 or later for the smoke script. Copy
+`.env.example` to `.env` and fill in `POSTGRES_PASSWORD` and
+`FAIR_HIRE_DEV_PASSWORD` with separate local secrets. Generate each value with
+`python -c "import secrets; print(secrets.token_hex(24))"`. Keep the same
+PostgreSQL password when reusing an existing volume. For a backend-only run:
 
 ```bash
 docker compose up --build -d
+```
+
+The API binds to `http://127.0.0.1:8080` by default. To run the frontend, use the
+frontend checkout's `frontend/` directory as `FRONTEND_CONTEXT`, then enable
+the web profile. The default context assumes a sibling clone named
+`fair-hire-frontend` on `review/frontend`.
+
+```bash
+docker compose --profile web up --build -d
+```
+
+Open `http://127.0.0.1:3000` or the configured `FAIR_HIRE_WEB_PORT`. Only
+Spring and the optional web listener publish ports on loopback. PostgreSQL and
+Python remain on the internal Compose network. No model weights or keys are
+needed. The shipped analyzer adapter is deterministic lexical retrieval.
+
+## Accounts and browser session
+
+Compose enables the explicit Spring `dev` profile. It seeds synthetic data and
+uses `FAIR_HIRE_DEV_PASSWORD` to set bcrypt passwords for
+`student@example.test`, `recruiter@example.test`, and the separate organization's
+`other-recruiter@example.test`. Outside `dev`, no synthetic migration or
+password initializer runs. Student signup accepts an email and password.
+Recruiter provisioning and organization membership are administratively managed
+in this slice.
+
+Spring uses an HttpOnly session cookie, SameSite Lax, with 30 minutes of
+inactivity before expiration. Login and signup rotate the session identifier
+and CSRF token. The browser fetches a CSRF token before each new session and
+sends it on state-changing requests, including login and logout. The frontend's
+same-origin proxy means a CORS allowlist is unnecessary. The default loopback
+HTTP setup permits a non-Secure cookie. Use HTTPS and set
+`FAIR_HIRE_COOKIE_SECURE=true` for a deployment. Sessions live in API memory;
+after an API restart sign in again to read the durable records. The previous
+`X-Dev-User` header no longer grants access.
+
+Students own their application records and can apply to published jobs in any
+organization. Recruiter operations require both current organization membership
+and ownership of the job. Unknown or inaccessible records return 404. Role
+violations and missing CSRF tokens return 403. An unauthenticated read returns
+401.
+
+## Browser API
+
+All paths begin with `/api`. Login and signup accept JSON `{email,password}`;
+successful responses and `GET /auth/me` return `{id,email,role,organizations}`.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /auth/csrf` | Fetch the token and its header name for this session. |
+| `POST /auth/signup`, `POST /auth/login`, `POST /auth/logout` | Create a student account, start a new session, or invalidate it. |
+| `GET /jobs`, `GET /jobs/{id}` | Read published titles, descriptions, and requirements. |
+| `GET /recruiter/jobs?organizationId=…`, `POST /recruiter/jobs` | List owned jobs or create a draft in that organization. |
+| `PUT /recruiter/jobs/{id}` | Edit a draft with `{organizationId,title,description,requirements}`. Requirements use `{text,classification,acceptedEvidence}`. |
+| `POST /recruiter/jobs/{id}/publish` | Publish a new immutable rubric version and snapshot the visible title and description. |
+| `POST /jobs/{id}/applications` | Upload multipart `name`, `email`, and `resume`. Returns 201 and an ID in `PENDING_ANALYSIS`. |
+| `GET /applications`, `GET /applications/{id}` | Return owned summaries, events and candidate-safe feedback after review. |
+| `GET /applications/{id}/resume` | Verify ownership and stream the original PDF with size and SHA-256 digest. |
+| `GET /recruiter/jobs/{id}/applications?outcome=…` | Filter an owned job's candidate list by final outcome. |
+| `GET /recruiter/applications/{id}`, `GET /recruiter/applications/{id}/resume` | Read assessment details and download the PDF for an owned job. |
+| `POST /recruiter/applications/{id}/review` | Approve or override with `{outcome,reason}`. Final decisions are recorded once. |
+| `GET /recruiter/applications/{id}/notification-preview` | View the notification automatically prepared after final review. |
+
+The form accepts a parseable, unencrypted PDF of up to 2 MiB. The upload
+transaction saves metadata, the original `bytea` file, the exact published
+rubric version, a submission event, and a work item. One application per
+student and job is allowed. V3 keeps historical duplicate rows, checks for
+any existing application, and enforces uniqueness on newly submitted rows to
+handle concurrent requests. Validation returns 400, oversized uploads return
+413, and duplicate or already-final submissions return 409.
+
+## Extraction, outcome, and notification
+
+The worker leases one pending application at a time without holding a database
+transaction during the HTTP request. The analyzer client uses a two-second
+connection timeout, an eight-second read timeout, and at most three attempts
+with a retry delay. If a process exits mid-attempt the lease expires and
+another worker can recover the item. Claim checks keep an outdated attempt
+from committing over a newer one.
+
+See the [internal analyzer contract](analyzer-contract.md) for the request,
+response, and validation rules. Spring stores extraction, attempts, run
+metadata, requirement assessments and exact citations. Rule version
+`outcomes-v1` proposes `REVIEW_PARSE` for unreadable PDFs, `REVIEW` for
+uncertainty or failure, and `ADVANCE` only if all mandatory requirements have
+validated support. The deterministic analyzer can return candidate excerpts
+and `UNCLEAR` or `NOT_DEMONSTRATED`. It leaves final evidence judgment to the
+recruiter. Spring does not propose automatic rejection.
+
+A recruiter review records a private reason and reviewer, retains the original
+proposal, and writes the final outcome, timeline event, and unique preview
+row in the same transaction. Students see candidate-safe templates and final
+status. The notification outbox has no delivery process.
+
+## Verification and persistence
+
+Generate synthetic PDFs and run the tests from the repository root:
+
+```bash
 python -m pip install -r requirements.txt
 python fixtures/generate_resumes.py
+python -m unittest discover -s tests -v
+mvn -f backend/pom.xml test
+```
+
+Export the same development password set in `.env` before running the workflow
+smoke script. If the API port differs, pass its address with `--url`.
+
+```bash
 python scripts/smoke_backend.py
 ```
 
-The API listens at `http://127.0.0.1:8080`. If `FAIR_HIRE_API_PORT` is
-changed in `.env`, pass the corresponding address to the smoke script with
-`--url`. `GET /health` checks the API's PostgreSQL connection.
+The smoke script checks separate student and recruiter scopes, two rubric
+versions, normal and two-column citations, image-only and blank PDFs, analyzer
+outage with three attempts, recruiter override and preview, and exact original
+PDF bytes. It temporarily stops the analyzer and recreates the API and
+PostgreSQL processes as part of those tests. It compares the application and
+PDF after API restart and after recreating the PostgreSQL container with the
+same named volume. Use `--without-restarts` to skip the outage and persistence
+checks against an in-use local stack.
 
-The smoke test uses the generated synthetic `fixtures/resumes/FH01.pdf`.
-It checks invalid uploads and access, submits the fixture, then compares its
-bytes and SHA-256 against the download and the server's digest. It repeats
-the metadata and PDF checks after restarting only the API, then after
-recreating the PostgreSQL container with the named volume retained.
-
-## Select a local identity
-
-Compose enables the Spring `dev` profile on a loopback-published port. Only
-that profile loads the synthetic seed data and accepts the `X-Dev-User`
-header. Use `student` for the seeded student and `recruiter` for the seeded
-recruiter. Both belong to the same synthetic organization. This mechanism
-trusts the caller to select a seeded role and is for local smoke-testing
-only. Use a separate database for other Spring profiles.
-
-## API contract
-
-The seeded job ID is `30000000-0000-0000-0000-000000000001`.
-
-- `POST /api/jobs/{jobId}/applications` accepts form fields `name` and `email`
-  plus the `resume` file with media type `application/pdf`. The local student
-  identity owns the application and may submit to jobs in its organization.
-  A successful upload yields HTTP 201,
-  `Location: /api/applications/{id}`, and a JSON body with `id` and
-  `processingStatus` set to `PENDING_ANALYSIS`.
-- `GET /api/applications/{id}` returns metadata for the account that submitted
-  it. The response includes the captured rubric version, processing status,
-  nullable proposed and final outcomes, and submission timestamp. It omits
-  PDF bytes.
-- `GET /api/applications/{id}/resume` authorizes the same student owner and
-  returns the original PDF as an attachment. The response includes
-  `Content-Type: application/pdf`, `Content-Length`, and a
-  `Content-Digest` header with the base64-encoded SHA-256. Browsers receive
-  `Cache-Control: no-store` for the download.
-- `GET /api/recruiter/jobs/{jobId}/applications` lists summaries, newest first,
-  for a job owned by the recruiter and in the recruiter's organization.
-  Optional `?outcome=ADVANCE` filters by `finalOutcome`. The supported filter
-  values are `ADVANCE`, `REVIEW`, `REJECT`, and `REVIEW_PARSE`.
-- The API returns 400 for malformed input or an invalid PDF and 413 for an
-  oversized upload. PDF uploads must be non-empty, unencrypted, parseable,
-  and no larger than 2 MiB. Missing or invalid identity returns 401, a role
-  mismatch returns 403, and an inaccessible or missing record returns 404.
-  A job without a rubric version returns 409.
-
-Example requests after generating the synthetic PDF fixtures using the
-repository's Python instructions:
-
-```bash
-BASE=http://127.0.0.1:8080
-JOB=30000000-0000-0000-0000-000000000001
-curl -i -H 'X-Dev-User: student' \
-  -F 'name=Synthetic Applicant' -F 'email=synthetic-applicant@example.test' \
-  -F 'resume=@fixtures/resumes/FH01.pdf;type=application/pdf' \
-  "$BASE/api/jobs/$JOB/applications"
-read -r -p "Application ID from POST: " APP_ID
-curl -H 'X-Dev-User: student' "$BASE/api/applications/$APP_ID"
-curl -H 'X-Dev-User: student' -o downloaded-FH01.pdf "$BASE/api/applications/$APP_ID/resume"
-sha256sum fixtures/resumes/FH01.pdf downloaded-FH01.pdf
-curl -H 'X-Dev-User: recruiter' "$BASE/api/recruiter/jobs/$JOB/applications?outcome=ADVANCE"
-```
-
-## Persistence and database inspection
-
-Flyway creates organizations, users, jobs, rubric versions, applications,
-and `resume_files`. A submission transaction picks the job's latest rubric
-version, pins that version by foreign key, and writes the PDF as `bytea` in
-a separate one-to-one child row. PostgreSQL stores the safe original
-basename and content type, and generates the byte size and SHA-256 from the
-stored bytes. V2 adds this metadata to existing rows. Their unknown original
-filenames are recorded as `resume.pdf`. Only the authorized download returns PDF
-bytes.
-Introduce future rubric changes as new version rows so existing applications
-continue to resolve their original version.
-
-Use the PostgreSQL service to inspect schema and metadata:
+The database files live in the named `fairhire_db` volume. V1 and V2 are
+retained. V3 adds authenticated workflow tables and backfills older
+applications and rubric data. V4 prevents edits to published rubric rows.
+Use Compose to inspect or stop services while retaining volume data:
 
 ```bash
 docker compose ps
-docker compose logs --tail=100 api db
 docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
-docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT a.id, a.rubric_version_id, a.processing_status, f.original_filename, f.content_type, f.size_bytes, f.sha256 FROM applications a JOIN resume_files f ON f.application_id = a.id;"'
+docker compose --profile web down
 ```
-
-The database files live in the named `fairhire_db` volume. Restarting the
-API leaves its database container running. Recreating PostgreSQL replaces its
-container and reattaches the existing volume.
-
-To repeat the **database recreation check** separately, take the application ID
-printed by the smoke script and use the same fixture bytes that were uploaded:
-
-```bash
-docker compose stop api
-docker compose up -d --force-recreate db
-docker compose up -d api
-read -r -p "Application ID from smoke test: " FAIR_HIRE_EXISTING_APPLICATION_ID
-export FAIR_HIRE_EXISTING_APPLICATION_ID
-python scripts/smoke_backend.py
-unset FAIR_HIRE_EXISTING_APPLICATION_ID
-```
-
-In PowerShell, set `$env:FAIR_HIRE_EXISTING_APPLICATION_ID` to the ID and clear
-it afterward with `Remove-Item Env:FAIR_HIRE_EXISTING_APPLICATION_ID`.
-The script waits for the API and verifies the original metadata and PDF hash.
-
-Stop the stack while retaining the named database volume:
-
-```bash
-docker compose down
-```
-
-## Next slice
-
-Connect the analyzer interface to a Python HTTP extractor, store extracted
-page text and cited evidence, and let a recruiter approve or correct the
-proposed result. Add production authentication before a role-based frontend
-and a durable notification outbox before enabling any real delivery.

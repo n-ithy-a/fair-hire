@@ -1,5 +1,6 @@
 package io.fairhire.api;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
@@ -7,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -38,49 +40,57 @@ class ApplicationService {
     record ResumeDownload(String originalFilename, String contentType, int sizeBytes,
                           String sha256, byte[] pdf) {}
 
-    private record JobRubric(UUID rubricVersionId) {}
+    record Event(String status, OffsetDateTime at) {}
+    record StudentSummary(@JsonUnwrapped Summary summary, List<Event> timeline, String feedback) {}
+    private record JobRubric(UUID rubricVersionId, UUID organizationId) {}
 
     private final JdbcClient db;
-    private final DevelopmentIdentity identities;
+    private final Jobs jobs;
 
-    ApplicationService(JdbcClient db, DevelopmentIdentity identities) {
+    ApplicationService(JdbcClient db, Jobs jobs) {
         this.db = db;
-        this.identities = identities;
+        this.jobs = jobs;
     }
 
     @Transactional
-    public Submission submit(String identity, UUID jobId, String name, String email, MultipartFile resume) {
-        var student = identities.require(identity, DevelopmentIdentity.Role.STUDENT);
+    public Submission submit(Accounts.Account student, UUID jobId, String name, String email, MultipartFile resume) {
         JobRubric job = db.sql("""
             SELECT (SELECT r.id FROM rubric_versions r WHERE r.job_id = j.id
-                     ORDER BY r.version DESC LIMIT 1) AS rubric_version_id
+                     ORDER BY r.version DESC LIMIT 1) AS rubric_version_id, j.organization_id
               FROM jobs j
-             WHERE j.id = :job AND j.organization_id = :org
+             WHERE j.id = :job AND j.published_title IS NOT NULL
             """)
             .param("job", jobId)
-            .param("org", student.organizationId())
-            .query((row, index) -> new JobRubric(row.getObject("rubric_version_id", UUID.class)))
+            .query(JobRubric.class)
             .optional()
             .orElseThrow(() -> notFound("Job"));
         if (job.rubricVersionId() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This job has no rubric version.");
         }
 
+        if (db.sql("SELECT id FROM applications WHERE student_id = :student AND job_id = :job LIMIT 1")
+            .param("student", student.id()).param("job", jobId).query(UUID.class).optional().isPresent()) {
+            throw duplicateApplication();
+        }
         byte[] pdf = validatedPdf(resume);
         UUID id = UUID.randomUUID();
-        db.sql("""
+        try {
+            db.sql("""
             INSERT INTO applications
                 (id, job_id, organization_id, student_id, rubric_version_id, applicant_name, applicant_email)
             VALUES (:id, :job, :org, :student, :rubric, :name, :email)
             """)
             .param("id", id)
             .param("job", jobId)
-            .param("org", student.organizationId())
+            .param("org", job.organizationId())
             .param("student", student.id())
             .param("rubric", job.rubricVersionId())
             .param("name", name.strip())
             .param("email", email)
             .update();
+        } catch (DuplicateKeyException error) {
+            throw duplicateApplication();
+        }
         db.sql("""
             INSERT INTO resume_files (application_id, original_filename, content_type, pdf)
             VALUES (:id, :filename, 'application/pdf', :pdf)
@@ -89,62 +99,91 @@ class ApplicationService {
             .param("filename", safeFilename(resume.getOriginalFilename()))
             .param("pdf", pdf)
             .update();
+        db.sql("INSERT INTO processing_jobs (application_id) VALUES (:id)").param("id", id).update();
+        event(id, "SUBMITTED");
         return new Submission(id, PENDING);
     }
 
-    public Summary studentApplication(String identity, UUID id) {
-        var student = identities.require(identity, DevelopmentIdentity.Role.STUDENT);
-        return db.sql(SUMMARY_COLUMNS + """
-             WHERE a.id = :id AND a.student_id = :student AND a.organization_id = :org
-            """)
-            .param("id", id)
-            .param("student", student.id())
-            .param("org", student.organizationId())
-            .query(Summary.class)
-            .optional()
-            .orElseThrow(() -> notFound("Application"));
+    StudentSummary studentApplication(Accounts.Account student, UUID id) {
+        return studentView(db.sql(SUMMARY_COLUMNS + " WHERE a.id = :id AND a.student_id = :student")
+            .param("id", id).param("student", student.id()).query(Summary.class).optional()
+            .orElseThrow(() -> notFound("Application")));
     }
 
-    public ResumeDownload studentResume(String identity, UUID id) {
-        var student = identities.require(identity, DevelopmentIdentity.Role.STUDENT);
-        return db.sql("""
-            SELECT f.original_filename, f.content_type, f.size_bytes, f.sha256, f.pdf
-              FROM resume_files f
-              JOIN applications a ON a.id = f.application_id
-             WHERE a.id = :id AND a.student_id = :student AND a.organization_id = :org
-            """)
-            .param("id", id)
-            .param("student", student.id())
-            .param("org", student.organizationId())
-            .query(ResumeDownload.class)
-            .optional()
-            .orElseThrow(() -> notFound("Résumé"));
+    List<StudentSummary> studentApplications(Accounts.Account student) {
+        return db.sql(SUMMARY_COLUMNS + " WHERE a.student_id = :student ORDER BY a.submitted_at DESC, a.id DESC")
+            .param("student", student.id()).query(Summary.class).list().stream().map(this::studentView).toList();
     }
 
-    @Transactional(readOnly = true)
-    public List<Summary> recruiterApplications(String identity, UUID jobId, Outcome outcome) {
-        var recruiter = identities.require(identity, DevelopmentIdentity.Role.RECRUITER);
-        var query = db.sql(SUMMARY_COLUMNS + """
-              JOIN jobs j ON j.id = a.job_id
-             WHERE j.id = :job AND j.recruiter_id = :recruiter AND j.organization_id = :org
+    private StudentSummary studentView(Summary summary) {
+        var student = new Summary(summary.id(), summary.jobId(), summary.applicantName(), summary.applicantEmail(),
+            summary.rubricVersionId(), summary.rubricVersion(), summary.processingStatus(),
+            null, summary.finalOutcome(), summary.submittedAt());
+        var events = db.sql("SELECT status, created_at AS at FROM application_events WHERE application_id = :id ORDER BY id")
+            .param("id", summary.id()).query(Event.class).list();
+        return new StudentSummary(student, events, candidateFeedback(summary.finalOutcome()));
+    }
+
+    static String candidateFeedback(String outcome) {
+        if (outcome == null) {
+            return null;
+        }
+        return switch (outcome) {
+            case "ADVANCE" -> "Your application will advance to the next stage.";
+            case "REJECT" -> "Your application will not advance after recruiter review.";
+            default -> "A recruiter reviewed your application. Additional review may be needed.";
+        };
+    }
+
+    private static final String PDF_QUERY = """
+        SELECT f.original_filename, f.content_type, f.size_bytes, f.sha256, f.pdf
+          FROM resume_files f JOIN applications a ON a.id = f.application_id
+        """;
+
+    ResumeDownload studentResume(Accounts.Account student, UUID id) {
+        return db.sql(PDF_QUERY + " WHERE a.id = :id AND a.student_id = :student")
+            .param("id", id).param("student", student.id()).query(ResumeDownload.class)
+            .optional().orElseThrow(() -> notFound("Résumé"));
+    }
+
+    private static final String RECRUITER_SCOPE = """
+          JOIN jobs j ON j.id = a.job_id
+          JOIN organization_memberships m ON m.organization_id = j.organization_id AND m.user_id = :recruiter
+        """;
+    private static final String RECRUITER_APPLICATION = " WHERE a.id = :id AND j.recruiter_id = :recruiter";
+
+    ResumeDownload recruiterResume(Accounts.Account recruiter, UUID id) {
+        return db.sql(PDF_QUERY + RECRUITER_SCOPE + RECRUITER_APPLICATION)
+            .param("id", id).param("recruiter", recruiter.id()).query(ResumeDownload.class)
+            .optional().orElseThrow(() -> notFound("Résumé"));
+    }
+
+    Summary recruiterSummary(Accounts.Account recruiter, UUID id, boolean lock) {
+        return db.sql(SUMMARY_COLUMNS + RECRUITER_SCOPE + RECRUITER_APPLICATION + (lock ? " FOR UPDATE OF a" : ""))
+            .param("id", id).param("recruiter", recruiter.id()).query(Summary.class)
+            .optional().orElseThrow(() -> notFound("Application"));
+    }
+
+    List<Summary> recruiterApplications(Accounts.Account recruiter, UUID jobId, Outcome outcome) {
+        jobs.requireOwnership(recruiter, jobId);
+        var query = db.sql(SUMMARY_COLUMNS + RECRUITER_SCOPE + """
+             WHERE j.id = :job AND j.recruiter_id = :recruiter
             """ + (outcome == null ? "" : " AND a.final_outcome = :outcome")
             + " ORDER BY a.submitted_at DESC, a.id DESC")
-            .param("job", jobId)
-            .param("recruiter", recruiter.id())
-            .param("org", recruiter.organizationId());
+            .param("job", jobId).param("recruiter", recruiter.id());
         if (outcome != null) {
             query.param("outcome", outcome.name());
         }
-        if (db.sql("SELECT id FROM jobs WHERE id = :job AND recruiter_id = :recruiter AND organization_id = :org")
-            .param("job", jobId)
-            .param("recruiter", recruiter.id())
-            .param("org", recruiter.organizationId())
-            .query(UUID.class)
-            .optional()
-            .isEmpty()) {
-            throw notFound("Job");
-        }
         return query.query(Summary.class).list();
+    }
+
+    void event(UUID id, String status) {
+        db.sql("INSERT INTO application_events (application_id, status) VALUES (:id, :status)")
+            .param("id", id).param("status", status).update();
+    }
+
+    private static ResponseStatusException duplicateApplication() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "You already applied to this job.");
     }
 
     private static String safeFilename(String original) {

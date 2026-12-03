@@ -18,19 +18,17 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 class ApplicationController {
-    private static final String IDENTITY_HEADER = "X-Dev-User";
-
     record ApplicationForm(
         @NotBlank @Size(max = 120) String name,
         @NotBlank @Email @Size(max = 254) String email,
@@ -39,10 +37,12 @@ class ApplicationController {
 
     private final ApplicationService applications;
     private final JdbcClient db;
+    private final Accounts accounts;
 
-    ApplicationController(ApplicationService applications, JdbcClient db) {
+    ApplicationController(ApplicationService applications, JdbcClient db, Accounts accounts) {
         this.applications = applications;
         this.db = db;
+        this.accounts = accounts;
     }
 
     @GetMapping("/health")
@@ -53,28 +53,41 @@ class ApplicationController {
 
     @PostMapping(path = "/api/jobs/{jobId}/applications", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<ApplicationService.Submission> submit(
-        @RequestHeader(name = IDENTITY_HEADER, required = false) String identity,
+        Authentication auth,
         @PathVariable UUID jobId,
         @Valid @ModelAttribute ApplicationForm form
     ) {
-        var submitted = applications.submit(identity, jobId, form.name(), form.email(), form.resume());
+        var submitted = applications.submit(accounts.require(auth, "STUDENT"), jobId, form.name(), form.email(), form.resume());
         return ResponseEntity.created(URI.create("/api/applications/" + submitted.id())).body(submitted);
     }
 
     @GetMapping("/api/applications/{id}")
-    ApplicationService.Summary studentApplication(
-        @RequestHeader(name = IDENTITY_HEADER, required = false) String identity,
+    ApplicationService.StudentSummary studentApplication(
+        Authentication auth,
         @PathVariable UUID id
     ) {
-        return applications.studentApplication(identity, id);
+        return applications.studentApplication(accounts.require(auth, "STUDENT"), id);
     }
 
     @GetMapping(value = "/api/applications/{id}/resume", produces = MediaType.APPLICATION_PDF_VALUE)
     ResponseEntity<byte[]> studentResume(
-        @RequestHeader(name = IDENTITY_HEADER, required = false) String identity,
+        Authentication auth,
         @PathVariable UUID id
     ) {
-        var resume = applications.studentResume(identity, id);
+        return resumeResponse(applications.studentResume(accounts.require(auth, "STUDENT"), id));
+    }
+
+    @GetMapping(value = "/api/recruiter/applications/{id}/resume", produces = MediaType.APPLICATION_PDF_VALUE)
+    ResponseEntity<byte[]> recruiterResume(Authentication auth, @PathVariable UUID id) {
+        return resumeResponse(applications.recruiterResume(accounts.require(auth, "RECRUITER"), id));
+    }
+
+    @GetMapping("/api/applications")
+    List<ApplicationService.StudentSummary> studentApplications(Authentication auth) {
+        return applications.studentApplications(accounts.require(auth, "STUDENT"));
+    }
+
+    private static ResponseEntity<byte[]> resumeResponse(ApplicationService.ResumeDownload resume) {
         var disposition = ContentDisposition.attachment()
             .filename(resume.originalFilename(), StandardCharsets.UTF_8)
             .build();
@@ -91,10 +104,10 @@ class ApplicationController {
 
     @GetMapping("/api/recruiter/jobs/{jobId}/applications")
     List<ApplicationService.Summary> recruiterApplications(
-        @RequestHeader(name = IDENTITY_HEADER, required = false) String identity,
+        Authentication auth,
         @PathVariable UUID jobId,
         @RequestParam(required = false) ApplicationService.Outcome outcome
     ) {
-        return applications.recruiterApplications(identity, jobId, outcome);
+        return applications.recruiterApplications(accounts.require(auth, "RECRUITER"), jobId, outcome);
     }
 }

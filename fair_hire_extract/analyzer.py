@@ -1,0 +1,150 @@
+"""Internal deterministic retrieval/assessment adapter. Run python -m fair_hire_extract.analyzer."""
+
+from base64 import b64decode
+from binascii import Error as Base64Error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import logging
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+from uuid import UUID
+
+from .pdf import extract_pdf
+from .retrieval import compare
+
+
+MAX_REQUEST_BYTES = 3 * 1024 * 1024
+MAX_PDF_BYTES = 2 * 1024 * 1024
+LOG = logging.getLogger(__name__)
+
+
+def validated_request(body):
+    if not isinstance(body, dict) or body.get("schemaVersion") != "v1":
+        raise ValueError("Unsupported analyzer contract.")
+    application = str(UUID(body["applicationId"]))
+    rubric = str(UUID(body["rubricVersionId"]))
+    requirements = body["requirements"]
+    if not isinstance(requirements, list) or not 1 <= len(requirements) <= 25:
+        raise ValueError("Expected one to 25 rubric requirements.")
+    ids = set()
+    for requirement in requirements:
+        if not isinstance(requirement, dict):
+            raise ValueError("Invalid rubric requirement.")
+        key = str(UUID(requirement["id"]))
+        if key in ids or requirement["classification"] not in ("MANDATORY", "PREFERRED"):
+            raise ValueError("Duplicate or invalid rubric requirement.")
+        if any(not isinstance(requirement[field], str) or not requirement[field].strip()
+               for field in ("text", "acceptedEvidence")):
+            raise ValueError("Rubric requirement needs text and accepted evidence.")
+        ids.add(key)
+    pdf = b64decode(body["pdfBase64"], validate=True)
+    if not 0 < len(pdf) <= MAX_PDF_BYTES:
+        raise ValueError("Expected a PDF of up to 2 MiB.")
+    return application, rubric, pdf, requirements
+
+
+def passages(pages):
+    for page in pages:
+        text = page["text"]
+        for match in re.finditer(r"[^\s\n][^\n]{0,599}", text):
+            quote = match.group()
+            start = len(text[:match.start()].encode("utf-16-le")) // 2
+            yield (page["page_number"], start, start + len(quote.encode("utf-16-le")) // 2, quote)
+
+
+def requirement_assessment(requirement, candidates, parse_ok):
+    evidence = {
+        "requirementId": requirement["id"], "supportStatus": "UNCLEAR", "explanation": "",
+        "retrievalScore": None, "quote": None, "pageNumber": None, "startOffset": None, "endOffset": None,
+    }
+    if not parse_ok:
+        evidence["explanation"] = "The source text could not be extracted reliably. Inspect the PDF manually."
+        return evidence
+    if not candidates:
+        evidence["explanation"] = "No excerpt was available for assessment."
+        return evidence
+    # Reuse the existing comparison pipeline for lexical retrieval only. A
+    # relevant excerpt by itself provides no determination of requirement support.
+    query = f"{requirement['text']} {requirement['acceptedEvidence']}"
+    result = compare(query, [candidate[3] for candidate in candidates], lexical_only=True)
+    top = max(result["rows"], key=lambda row: row["scores"]["bm25"])
+    score = top["scores"]["bm25"]
+    if score <= 0:
+        evidence.update(supportStatus="NOT_DEMONSTRATED",
+                        explanation="The deterministic retrieval adapter found no matching excerpt.")
+        return evidence
+    page, start, end, quote = candidates[top["index"] - 1]
+    evidence.update(explanation="Related text was retrieved. A recruiter must verify the claimed contribution.",
+                    retrievalScore=score, quote=quote, pageNumber=page, startOffset=start, endOffset=end)
+    return evidence
+
+
+def analyze(body):
+    application, rubric, pdf, requirements = validated_request(body)
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "resume.pdf"
+        path.write_bytes(pdf)
+        extraction = extract_pdf(path)
+
+    extracted_pages = extraction["pages"]
+    parse_ok = extraction["parse_status"] == "TEXT_OK"
+    error = None if parse_ok else "One or more pages could not be extracted. Manual review is needed."
+    candidates = []
+    if parse_ok:
+        for candidate in passages(extracted_pages):
+            candidates.append(candidate)
+            if len(candidates) > 100:
+                # The existing retrieval implementation caps the corpus at 100.
+                # Do not silently ignore text from long or dense PDFs.
+                candidates = []
+                error = "Extraction exceeds the local adapter's excerpt limit. Manual review is needed."
+                break
+    return {
+        "schemaVersion": "v1", "applicationId": application, "rubricVersionId": rubric,
+        "sha256": extraction["source_sha256"], "parseStatus": "TEXT_OK" if parse_ok else "UNREADABLE",
+        "modelVersion": "deterministic-bm25-adapter-v1", "embeddingVersion": "none", "promptVersion": "none",
+        "pages": [{"pageNumber": page["page_number"], "text": page["text"], "status": page["status"]}
+                  for page in extracted_pages],
+        "assessments": [requirement_assessment(requirement, candidates, parse_ok) for requirement in requirements],
+        "error": error,
+    }
+
+
+class AnalyzerHandler(BaseHTTPRequestHandler):
+    def respond(self, status, payload):
+        raw = json.dumps(payload, allow_nan=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.path == "/health":
+            self.respond(200, {"status": "UP"})
+        else:
+            self.respond(404, {"error": "Route not found."})
+
+    def do_POST(self):
+        if self.path != "/v1/analyze":
+            self.respond(404, {"error": "Route not found."})
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= MAX_REQUEST_BYTES:
+                self.respond(413, {"error": "Request size limit exceeded."})
+                return
+            result = analyze(json.loads(self.rfile.read(size)))
+        except (ValueError, TypeError, KeyError, AttributeError, Base64Error):
+            self.respond(400, {"error": "Invalid analyzer request."})
+            return
+        except Exception:
+            LOG.exception("Local analyzer failed")
+            self.respond(500, {"error": "Local analyzer failed."})
+            return
+        self.respond(200, result)
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("0.0.0.0", 8090), AnalyzerHandler).serve_forever()

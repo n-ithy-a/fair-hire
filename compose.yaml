@@ -13,6 +13,16 @@ services:
       timeout: 3s
       retries: 15
 
+  analyzer:
+    build:
+      context: .
+      dockerfile: analyzer/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
   api:
     build: ./backend
     depends_on:
@@ -20,11 +30,35 @@ services:
         condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: dev
+      FAIR_HIRE_DEV_PASSWORD: ${FAIR_HIRE_DEV_PASSWORD:-}
+      FAIR_HIRE_ANALYZER_URL: http://analyzer:8090
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-fairhire}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-fairhire}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or your shell}
     ports:
       - "127.0.0.1:${FAIR_HIRE_API_PORT:-8080}:8080"
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health >/dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  frontend:
+    profiles: ["web"]
+    build: ${FRONTEND_CONTEXT:-../fair-hire-frontend/frontend}
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      FAIR_HIRE_API_UPSTREAM: http://api:8080
+    ports:
+      - "127.0.0.1:${FAIR_HIRE_WEB_PORT:-3000}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
 
 volumes:
   fairhire_db:
