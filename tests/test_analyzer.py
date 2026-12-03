@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from uuid import uuid4
 
@@ -51,6 +52,33 @@ class AnalyzerTests(unittest.TestCase):
                 self.assertTrue(result["error"])
                 self.assertEqual(result["assessments"][0]["supportStatus"], "UNCLEAR")
                 self.assertIsNone(result["assessments"][0]["quote"])
+
+    def test_model_shortlist_supports_known_rubric_and_keeps_citation(self):
+        body = request((FIXTURES / "FH01.pdf").read_bytes())
+        body["requirements"][0].update(
+            text="Prior software engineering internship with a described technical contribution",
+            acceptedEvidence="Concrete action and owned component backed by a technique, test, result, or inspectable artifact",
+        )
+        with patch.dict("os.environ", {"FAIR_HIRE_RETRIEVAL": "nomic"}), patch(
+            "fair_hire_extract.evidence.local_scores", side_effect=lambda model, query, texts: [0.5] * len(texts)
+        ):
+            result = analyze(body)
+        self.assertEqual(result["embeddingVersion"], "nomic-ai/nomic-embed-text-v1.5")
+        evidence = result["assessments"][0]
+        self.assertEqual(evidence["supportStatus"], "SUPPORTED")
+        page = next(p for p in result["pages"] if p["pageNumber"] == evidence["pageNumber"])
+        start, end = evidence["startOffset"], evidence["endOffset"]
+        self.assertEqual(page["text"].encode("utf-16-le")[2 * start:2 * end].decode("utf-16-le"), evidence["quote"])
+
+    def test_model_failure_routes_to_unclear(self):
+        body = request((FIXTURES / "FH01.pdf").read_bytes())
+        with patch.dict("os.environ", {"FAIR_HIRE_RETRIEVAL": "nomic"}), patch(
+            "fair_hire_extract.evidence.local_scores", side_effect=RuntimeError("offline")
+        ), self.assertLogs("fair_hire_extract.analyzer", level="ERROR"):
+            result = analyze(body)
+        self.assertTrue(result["error"])
+        self.assertEqual(result["assessments"][0]["supportStatus"], "UNCLEAR")
+        self.assertIsNone(result["assessments"][0]["quote"])
 
     def test_utf16_citation_offsets_agree_with_java(self):
         self.assertEqual(list(passages([{"page_number": 1, "text": "🎸\nJava"}]))[-1], (1, 3, 7, "Java"))

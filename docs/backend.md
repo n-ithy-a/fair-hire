@@ -146,3 +146,47 @@ docker compose ps
 docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
 docker compose --profile web down
 ```
+
+## Opt-in Nomic evidence pipeline
+
+Docker Compose runs the Python analyzer. BM25 is the default. To test the
+model-backed checklist, set these values in the backend's local `.env` and
+rebuild the analyzer:
+
+```dotenv
+FAIR_HIRE_RETRIEVAL=nomic
+FAIR_HIRE_MODEL_OFFLINE=0
+```
+
+```sh
+docker compose --profile web up --build -d
+docker compose logs -f analyzer
+```
+
+The first readable upload needs access to the Nomic model's Hugging Face
+repository, or a compatible FastEmbed cache already in the `fairhire_models`
+named volume. Keep the volume and set `FAIR_HIRE_MODEL_OFFLINE=1` after the
+weights are cached if you want offline runs. Rebuild when changing retrieval
+mode because the Nomic image includes FastEmbed dependencies.
+
+The Nomic mode ranks up to ten passages per requirement. The internal Python
+contract accepts optional `requiredTechnologies` for reserving up to two BM25
+positions for exact matches. The current Spring rubric editor does not send
+that field, so normal browser submissions use the dense shortlist. The
+deterministic checklist only makes positive assessments for recognized,
+matching rubric templates. Other requirements and model failures route to
+recruiter review. The runtime keeps the selected citation through the
+existing Spring contract. Qwen comparisons belong in the offline replay.
+
+[Offline DPO export](../training/dpo/README.md) is available after assembling
+recruiter-verified requirement corrections.
+
+Run the development comparison separately from the deployed analyzer:
+
+```sh
+python -m scripts.assessor_replay --nomic --qwen-model YOUR_OLLAMA_TAG --output development-assessment.json
+```
+
+Install the synthetic fixture dependencies from `requirements.txt` and
+FastEmbed 0.9.1 locally, generate the PDFs, and start Ollama with the exact
+local model tag before running this comparison.

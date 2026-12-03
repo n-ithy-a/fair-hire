@@ -5,11 +5,13 @@ from binascii import Error as Base64Error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
+from .evidence import assess_nomic, spans
 from .pdf import extract_pdf
 from .retrieval import compare
 
@@ -37,6 +39,11 @@ def validated_request(body):
         if any(not isinstance(requirement[field], str) or not requirement[field].strip()
                for field in ("text", "acceptedEvidence")):
             raise ValueError("Rubric requirement needs text and accepted evidence.")
+        technologies = requirement.get("requiredTechnologies", [])
+        if not isinstance(technologies, list) or len(technologies) > 10 or any(
+            not isinstance(name, str) or not 0 < len(name.strip()) <= 80 for name in technologies
+        ):
+            raise ValueError("Invalid required technologies.")
         ids.add(key)
     pdf = b64decode(body["pdfBase64"], validate=True)
     if not 0 < len(pdf) <= MAX_PDF_BYTES:
@@ -71,8 +78,7 @@ def requirement_assessment(requirement, candidates, parse_ok):
     top = max(result["rows"], key=lambda row: row["scores"]["bm25"])
     score = top["scores"]["bm25"]
     if score <= 0:
-        evidence.update(supportStatus="NOT_DEMONSTRATED",
-                        explanation="The deterministic retrieval adapter found no matching excerpt.")
+        evidence.update(explanation="No matching excerpt was retrieved. Manual review is needed.")
         return evidence
     page, start, end, quote = candidates[top["index"] - 1]
     evidence.update(explanation="Related text was retrieved. A recruiter must verify the claimed contribution.",
@@ -90,9 +96,12 @@ def analyze(body):
     extracted_pages = extraction["pages"]
     parse_ok = extraction["parse_status"] == "TEXT_OK"
     error = None if parse_ok else "One or more pages could not be extracted. Manual review is needed."
+    mode = os.environ.get("FAIR_HIRE_RETRIEVAL", "bm25")
+    if mode not in {"bm25", "nomic"}:
+        raise RuntimeError("FAIR_HIRE_RETRIEVAL must be bm25 or nomic.")
     candidates = []
     if parse_ok:
-        for candidate in passages(extracted_pages):
+        for candidate in (spans(extracted_pages) if mode == "nomic" else passages(extracted_pages)):
             candidates.append(candidate)
             if len(candidates) > 100:
                 # The existing retrieval implementation caps the corpus at 100.
@@ -100,13 +109,28 @@ def analyze(body):
                 candidates = []
                 error = "Extraction exceeds the local adapter's excerpt limit. Manual review is needed."
                 break
+    model_version = ("deterministic-evidence-checklist-v2" if mode == "nomic"
+                     else "deterministic-bm25-adapter-v1")
+    embedding_version = "none"
+    assessments = []
+    if mode == "nomic" and candidates:
+        try:
+            pages = {page["page_number"]: page["text"] for page in extracted_pages}
+            assessments = [assess_nomic(req, candidates, pages) for req in requirements]
+            embedding_version = "nomic-ai/nomic-embed-text-v1.5"
+        except Exception:
+            LOG.exception("Nomic evidence assessment unavailable")
+            error = "The configured Nomic evidence pipeline failed. Manual review is needed."
+            candidates = []
+    if not assessments:
+        assessments = [requirement_assessment(req, candidates, parse_ok) for req in requirements]
     return {
         "schemaVersion": "v1", "applicationId": application, "rubricVersionId": rubric,
         "sha256": extraction["source_sha256"], "parseStatus": "TEXT_OK" if parse_ok else "UNREADABLE",
-        "modelVersion": "deterministic-bm25-adapter-v1", "embeddingVersion": "none", "promptVersion": "none",
+        "modelVersion": model_version, "embeddingVersion": embedding_version, "promptVersion": "none",
         "pages": [{"pageNumber": page["page_number"], "text": page["text"], "status": page["status"]}
                   for page in extracted_pages],
-        "assessments": [requirement_assessment(requirement, candidates, parse_ok) for requirement in requirements],
+        "assessments": assessments,
         "error": error,
     }
 

@@ -17,6 +17,14 @@ services:
     build:
       context: .
       dockerfile: analyzer/Dockerfile
+      args:
+        FAIR_HIRE_RETRIEVAL: ${FAIR_HIRE_RETRIEVAL:-bm25}
+    environment:
+      FAIR_HIRE_RETRIEVAL: ${FAIR_HIRE_RETRIEVAL:-bm25}
+      FAIR_HIRE_MODEL_CACHE: /models
+      HF_HUB_OFFLINE: ${FAIR_HIRE_MODEL_OFFLINE:-1}
+    volumes:
+      - fairhire_models:/models
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
       interval: 3s
@@ -62,3 +70,4 @@ services:
 
 volumes:
   fairhire_db:
+  fairhire_models:
