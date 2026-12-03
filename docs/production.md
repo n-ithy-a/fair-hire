@@ -2,7 +2,7 @@
 
 Deploy the integrated `review/backend` checkout to a host with Docker Engine and Docker Compose v2.30 or later. Point a public DNS name at the host and make ports 80 and 443 reachable for Caddy's TLS certificate issuance. Reserve disk space for the PostgreSQL and model volumes. Qwen can run on CPU, though a supported GPU is preferable for response time.
 
-The deployment checkout bundles the `frontend/` files from `review/frontend` at commit `6520738`. Sync that directory from a reviewed frontend commit when releasing frontend changes.
+The deployment checkout bundles the `frontend/` files from `review/frontend` at commit `2743ca0`. Sync that directory from a reviewed frontend commit when releasing frontend changes.
 
 Create the deployment environment with restrictive permissions, then set the domain and a unique database password.
 
@@ -11,6 +11,8 @@ umask 077
 cp .env.production.example .env.production
 openssl rand -hex 32
 ```
+
+The example environment uses a separate Compose project for production volumes. To move existing PostgreSQL data into this project, use a logical backup and restore into the new database before first startup.
 
 Start the stack. The Nomic and Qwen initialization jobs download models into named volumes. Later starts reuse the cached models. The analyzer runs Nomic in offline mode and reaches Ollama over the private inference network. Caddy is the sole service with host ports.
 

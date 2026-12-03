@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16
+    image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-fairhire}
@@ -120,7 +120,7 @@ services:
       retries: 15
 
   proxy:
-    image: caddy:2.10-alpine
+    image: caddy:2-alpine
     restart: unless-stopped
     depends_on:
       frontend:

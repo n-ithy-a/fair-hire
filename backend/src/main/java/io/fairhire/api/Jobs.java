@@ -1,8 +1,8 @@
 package io.fairhire.api;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -195,7 +195,7 @@ class Jobs {
     private <T> List<T> fromJson(String value, TypeReference<List<T>> type) {
         try {
             return json.readValue(value, type);
-        } catch (JsonProcessingException error) {
+        } catch (JacksonException error) {
             throw new IllegalStateException("Invalid stored draft rubric", error);
         }
     }
@@ -203,7 +203,7 @@ class Jobs {
     private String toJson(Object value) {
         try {
             return json.writeValueAsString(value);
-        } catch (JsonProcessingException error) {
+        } catch (JacksonException error) {
             throw new IllegalArgumentException("Cannot serialize draft rubric", error);
         }
     }

@@ -1,8 +1,8 @@
 package io.fairhire.api;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -81,7 +81,7 @@ class AnalysisWorker {
             transactions.executeWithoutResult(status -> save(claim, result, request.requirements()));
         } catch (RestClientException error) {
             fail(claim, "Analyzer unavailable or request failed.");
-        } catch (IllegalArgumentException | JsonProcessingException error) {
+        } catch (IllegalArgumentException | JacksonException error) {
             fail(claim, "Analyzer returned an invalid response.");
         } catch (RuntimeException error) {
             LOG.warn("Could not process application {} ({})", claim.applicationId(), error.getClass().getSimpleName());

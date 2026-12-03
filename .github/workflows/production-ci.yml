@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16-alpine
         env:
           POSTGRES_DB: fairhire
           POSTGRES_USER: fairhire
@@ -88,9 +88,9 @@ jobs:
           - service: frontend
             image: fairhire/frontend:production
           - service: db
-            image: postgres:16
+            image: postgres:16-alpine
           - service: proxy
-            image: caddy:2.10-alpine
+            image: caddy:2-alpine
           - service: ollama
             image: ollama/ollama:0.40.19
     env:
